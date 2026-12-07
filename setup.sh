@@ -19,6 +19,13 @@ get_repo() {
 
 echo "== Starting SCO Community Edition"
 get_repo "$CE_REPO" sco-ce-setup
+# Linux fix (7 Des 2026, validasi gate run #3): the SCO image runs IRIS as user
+# "irisowner" and must create /external/dur inside the bind-mounted ./external.
+# Docker creates a missing bind source as root-owned, so irisowner cannot write
+# into it and IRIS fails with ERROR #5001 "Cannot create target: /external/dur/".
+# Pre-create it world-writable (IRIS data dir only).
+mkdir -p sco-ce-setup/external
+chmod 777 sco-ce-setup/external
 docker compose -f sco-ce-setup/docker-compose.yml up -d
 
 echo "== Getting SCO Workbench"
