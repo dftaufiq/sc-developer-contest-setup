@@ -5,11 +5,16 @@ name: Validate SCO setup
 # setara mesin Codespaces standardLinux32gb). Membuktikan: image SCO bisa
 # ditarik, setup.sh jalan, portal SCO + Workbench hidup.
 #
-# Pelajaran run #1 (47756159834): setup.sh LULUS dan kedua container jalan
-# (webgateway healthy), tapi step "Wait for services" gantung 57 menit karena
-# curl tanpa --max-time ke "/" — path itu digantung gateway. URL portal yang
-# benar (dicetak setup.sh): /csp/sys/%25CSP.Portal.Home.zen?$NAMESPACE=SC.
-# Semua curl di sini WAJIB --max-time.
+# Run #1 (47756159834): setup.sh LULUS, container jalan, tapi step cek gantung
+# 57 menit (curl tanpa --max-time ke "/").
+# Run #2 (47763846333): setup.sh LULUS lagi, Workbench HTTP 200, TAPI portal
+# tidak pernah menjawab (000) setelah 30x percobaan/10 menit. Penyebab dari log:
+# container SCO "sco-ce-setup-sco-1" start 06:27:50 tapi SUDAH TIDAK ADA di
+# `docker ps` 06:29:42 — container-nya mati ~2 menit setelah start, sementara
+# webgateway tetap "(healthy)" karena healthcheck-nya hanya mengecek dirinya
+# sendiri. Run #3 ini menangkap log SCO + membuat cek portal benar-benar
+# menggagalkan run bila tidak menjawab (pelajaran: loop yang habis tanpa
+# sukses harus exit 1, dan diagnostik harus if: always()).
 on:
   workflow_dispatch:
 jobs:
@@ -28,22 +33,35 @@ jobs:
         run: ./setup.sh
       - name: Wait for services
         run: |
-          echo "--- docker ps ---"
-          docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
+          echo "--- docker ps (all) ---"
+          docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
           echo "--- wait portal 52773 (real portal URL) ---"
+          PORTAL_OK=0
           for i in $(seq 1 30); do
-            if curl -sf --max-time 10 -o /dev/null "http://localhost:52773/csp/sys/%25CSP.Portal.Home.zen?\$NAMESPACE=SC"; then echo "portal UP after ${i}0s"; break; fi
+            if curl -sf --max-time 10 -o /dev/null "http://localhost:52773/csp/sys/%25CSP.Portal.Home.zen?\$NAMESPACE=SC"; then echo "portal UP after ${i}0s"; PORTAL_OK=1; break; fi
             sleep 10
           done
           echo "--- wait workbench 3000 ---"
+          WB_OK=0
           for i in $(seq 1 30); do
-            if curl -sf --max-time 10 -o /dev/null http://localhost:3000/; then echo "workbench UP after ${i}0s"; break; fi
+            if curl -sf --max-time 10 -o /dev/null http://localhost:3000/; then echo "workbench UP after ${i}0s"; WB_OK=1; break; fi
             sleep 10
           done
           echo "--- final status ---"
           docker ps --format 'table {{.Names}}\t{{.Status}}'
           curl -s --max-time 10 -o /dev/null -w "portal: %{http_code}\n" "http://localhost:52773/csp/sys/%25CSP.Portal.Home.zen?\$NAMESPACE=SC" || true
           curl -s --max-time 10 -o /dev/null -w "workbench: %{http_code}\n" http://localhost:3000/ || true
-      - name: Service logs on failure
-        if: failure()
-        run: docker compose logs --tail=100 || docker logs --tail=100 $(docker ps -aq | head -5)
+          if [ "$PORTAL_OK" != "1" ] || [ "$WB_OK" != "1" ]; then echo "GATE FAIL: PORTAL_OK=$PORTAL_OK WB_OK=$WB_OK"; exit 1; fi
+      - name: SCO diagnostics
+        if: always()
+        run: |
+          echo "--- docker ps -a ---"
+          docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
+          echo "--- sco container state ---"
+          docker inspect sco-ce-setup-sco-1 --format 'Status={{.State.Status}} ExitCode={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Error={{.State.Error}}' 2>&1 || true
+          echo "--- sco logs (tail 200) ---"
+          docker logs sco-ce-setup-sco-1 --tail=200 2>&1 || true
+          echo "--- sco compose logs (tail 100) ---"
+          docker compose -f sco-ce-setup/docker-compose.yml logs --tail=100 2>&1 || true
+          echo "--- disk + memory ---"
+          df -h / | tail -1; free -h | head -2
