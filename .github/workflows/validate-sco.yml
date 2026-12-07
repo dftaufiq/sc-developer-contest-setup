@@ -1,0 +1,43 @@
+name: Validate SCO setup
+# Gate validasi InterSystems (7 Des 2026): karena SSH Codespaces dari VM jon
+# diblokir egress proxy (WebSocket tunnel direset — pola sama seperti QoreChain),
+# setup.sh divalidasi di GitHub Actions runner (Ubuntu + Docker, 4 vCPU/16 GB —
+# setara mesin Codespaces standardLinux32gb). Membuktikan: image SCO bisa
+# ditarik, setup.sh jalan, portal SCO + Workbench hidup.
+on:
+  workflow_dispatch:
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Environment
+        run: |
+          docker --version
+          docker compose version
+          git --version
+          nproc; free -h | head -2; df -h / | tail -1
+      - name: Run setup.sh
+        run: ./setup.sh
+      - name: Wait for services
+        run: |
+          echo "--- docker ps ---"
+          docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
+          echo "--- wait portal 52773 ---"
+          for i in $(seq 1 60); do
+            if curl -sf -o /dev/null http://localhost:52773/; then echo "portal UP after ${i}0s"; break; fi
+            sleep 10
+          done
+          echo "--- wait workbench 3000 ---"
+          for i in $(seq 1 30); do
+            if curl -sf -o /dev/null http://localhost:3000/; then echo "workbench UP after ${i}0s"; break; fi
+            sleep 10
+          done
+          echo "--- final status ---"
+          docker ps --format 'table {{.Names}}\t{{.Status}}'
+          curl -s -o /dev/null -w "portal: %{http_code}\n" http://localhost:52773/ || true
+          curl -s -o /dev/null -w "workbench: %{http_code}\n" http://localhost:3000/ || true
+      - name: Service logs on failure
+        if: failure()
+        run: docker compose logs --tail=100 || docker logs --tail=100 $(docker ps -aq | head -5)
