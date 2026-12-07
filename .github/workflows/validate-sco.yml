@@ -4,12 +4,18 @@ name: Validate SCO setup
 # setup.sh divalidasi di GitHub Actions runner (Ubuntu + Docker, 4 vCPU/16 GB —
 # setara mesin Codespaces standardLinux32gb). Membuktikan: image SCO bisa
 # ditarik, setup.sh jalan, portal SCO + Workbench hidup.
+#
+# Pelajaran run #1 (47756159834): setup.sh LULUS dan kedua container jalan
+# (webgateway healthy), tapi step "Wait for services" gantung 57 menit karena
+# curl tanpa --max-time ke "/" — path itu digantung gateway. URL portal yang
+# benar (dicetak setup.sh): /csp/sys/%25CSP.Portal.Home.zen?$NAMESPACE=SC.
+# Semua curl di sini WAJIB --max-time.
 on:
   workflow_dispatch:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Environment
@@ -24,20 +30,20 @@ jobs:
         run: |
           echo "--- docker ps ---"
           docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
-          echo "--- wait portal 52773 ---"
-          for i in $(seq 1 60); do
-            if curl -sf -o /dev/null http://localhost:52773/; then echo "portal UP after ${i}0s"; break; fi
+          echo "--- wait portal 52773 (real portal URL) ---"
+          for i in $(seq 1 30); do
+            if curl -sf --max-time 10 -o /dev/null "http://localhost:52773/csp/sys/%25CSP.Portal.Home.zen?\$NAMESPACE=SC"; then echo "portal UP after ${i}0s"; break; fi
             sleep 10
           done
           echo "--- wait workbench 3000 ---"
           for i in $(seq 1 30); do
-            if curl -sf -o /dev/null http://localhost:3000/; then echo "workbench UP after ${i}0s"; break; fi
+            if curl -sf --max-time 10 -o /dev/null http://localhost:3000/; then echo "workbench UP after ${i}0s"; break; fi
             sleep 10
           done
           echo "--- final status ---"
           docker ps --format 'table {{.Names}}\t{{.Status}}'
-          curl -s -o /dev/null -w "portal: %{http_code}\n" http://localhost:52773/ || true
-          curl -s -o /dev/null -w "workbench: %{http_code}\n" http://localhost:3000/ || true
+          curl -s --max-time 10 -o /dev/null -w "portal: %{http_code}\n" "http://localhost:52773/csp/sys/%25CSP.Portal.Home.zen?\$NAMESPACE=SC" || true
+          curl -s --max-time 10 -o /dev/null -w "workbench: %{http_code}\n" http://localhost:3000/ || true
       - name: Service logs on failure
         if: failure()
         run: docker compose logs --tail=100 || docker logs --tail=100 $(docker ps -aq | head -5)
