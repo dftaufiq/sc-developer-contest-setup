@@ -1,5 +1,5 @@
-name: Bulk Upload verifikasi (fase 11)
-# Fase 11: body array + file part bernama "file" (nama parameter UploadData).
+name: Bulk Upload verifikasi (fase 12)
+# Fase 12: cari literal error di filesystem container + varian mappings/type.
 on:
   workflow_dispatch:
 jobs:
@@ -25,9 +25,15 @@ jobs:
           set sc=##class(Security.Users).Modify("SuperUser",.p) write "MODIFY SuperUser sc=",sc,!
           halt
           EOF
-      - name: Bulkupload variants P
+      - name: Search container filesystem for error literal
         run: |
           mkdir -p probe
+          docker exec sco-ce-setup-sco-1 sh -c 'grep -rl "Upload type not supported" /usr/irissys/mgr 2>/dev/null | head -20' > probe/grep-files.txt || true
+          cat probe/grep-files.txt
+          docker exec sco-ce-setup-sco-1 sh -c 'ls /usr/irissys/mgr/SC 2>/dev/null | head; ls /usr/irissys/mgr | head -30' > probe/mgr-ls.txt || true
+          cat probe/mgr-ls.txt
+      - name: Bulkupload variants Q
+        run: |
           python3 - <<'PYEOF' | tee probe/verify-log.txt
           import base64, json, time, urllib.request, urllib.error, uuid
           BASE = "http://localhost:52773/api/SC/scdata/v1"
@@ -57,11 +63,17 @@ jobs:
               out.append(f"--{boundary}--\r\n".encode())
               return b"".join(out), f"multipart/form-data; boundary={boundary}"
           def bp_arr(items): return ("body", None, None, json.dumps(items).encode())
+          def fp(): return ("file", "carriers.csv", "text/csv", csv_bytes)
+          base = {"fileName":"carriers","fileType":"csv"}
           variants = [
-              ("P1 array+part file", [bp_arr([{"fileName":"carriers","fileType":"csv","targetObject":"Carrier","uploadType":"insert"}]), ("file","carriers.csv","text/csv",csv_bytes)]),
-              ("P2 array+part file octet", [bp_arr([{"fileName":"carriers","fileType":"csv","targetObject":"Carrier","uploadType":"insert"}]), ("file","carriers.csv","application/octet-stream",csv_bytes)]),
-              ("P3 fileName full+part file", [bp_arr([{"fileName":"carriers.csv","targetObject":"Carrier","uploadType":"insert"}]), ("file","carriers.csv","text/csv",csv_bytes)]),
-              ("P4 objectName+part file", [bp_arr([{"objectName":"Carrier","fileName":"carriers","fileType":"csv","uploadType":"insert"}]), ("file","carriers.csv","text/csv",csv_bytes)]),
+              ("Q1 type=CSV caps", [bp_arr([dict(base, type="CSV", targetObject="Carrier")]), fp()]),
+              ("Q2 mappings nested", [bp_arr([dict(base, mappings={"targetObject":"Carrier","uploadType":"insert"})]), fp()]),
+              ("Q3 mapping nested", [bp_arr([dict(base, mapping={"ID":"uid","Name":"name","Type":"type","Status":"status"}, targetObject="Carrier", uploadType="insert")]), fp()]),
+              ("Q4 uploadSource=attachment", [bp_arr([dict(base, uploadSource="attachment", targetObject="Carrier", uploadType="insert")]), fp()]),
+              ("Q5 source=attachment", [bp_arr([dict(base, source="attachment", targetObject="Carrier", uploadType="insert")]), fp()]),
+              ("Q6 fileSource=local", [bp_arr([dict(base, fileSource="local", targetObject="Carrier", uploadType="insert")]), fp()]),
+              ("Q7 type=data", [bp_arr([dict(base, type="data", targetObject="Carrier")]), fp()]),
+              ("Q8 hasHeaderRow+delimiter+target+insert", [bp_arr([dict(base, hasHeaderRow="true", delimiter=",", targetObject="Carrier", uploadType="insert")]), fp()]),
           ]
           accepted = None
           for label, parts in variants:
@@ -72,23 +84,7 @@ jobs:
               if 200 <= code < 300:
                   accepted = label; break
               time.sleep(2)
-              c2, r2 = req("GET", f"{BASE}/carriers?limit=10")
-              print(f"  carriers -> {c2} {r2[:300]}")
           open("probe/accepted-variant.txt","w").write(str(accepted))
-          code, body = req("GET", f"{BASE}/bulkupload/details/uploadIds")
-          print(f"\nGET uploadIds -> {code} {body[:500]}")
-          try:
-              raw = json.loads(body).get("uids", [])
-              uids = [u.get("UID") if isinstance(u, dict) else u for u in raw][:3]
-          except Exception:
-              uids = []
-          for uid in uids:
-              if not uid: continue
-              for i in range(15):
-                  code, body = req("GET", f"{BASE}/bulkupload/{uid}")
-                  print(f"GET bulkupload/{uid} try{i} -> {code} {body[:800]}")
-                  if any(s in body.lower() for s in ['"complete"','"failed"','"success"','"done"']): break
-                  time.sleep(4)
           code, body = req("GET", f"{BASE}/carriers?limit=10")
           print(f"\nGET carriers -> {code} {body[:1200]}")
           PYEOF
