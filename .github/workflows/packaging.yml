@@ -40,6 +40,7 @@ jobs:
           write "IPM-LOAD-DONE",!
           halt
           EOF
-          grep -qi "crunchco-supply-chain-tools" /tmp/ipm-load.log
+          grep -E "crunchco-supply-chain-tools.*1\.0\.0" /tmp/ipm-load.log
+          ! grep -q "ERROR" /tmp/ipm-load.log
           curl -sf http://localhost:52773/crunchco/health | head -c 300; echo
           echo "IPM OK"
