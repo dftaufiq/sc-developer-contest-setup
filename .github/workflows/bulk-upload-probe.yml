@@ -1,5 +1,5 @@
-name: Bulk Upload verifikasi (fase 12)
-# Fase 12: cari literal error di filesystem container + varian mappings/type.
+name: Bulk Upload verifikasi (fase 13)
+# Fase 13: ambil routine .int BulkUploadApiImpl via Atelier, cari kunci JSON.
 on:
   workflow_dispatch:
 jobs:
@@ -25,68 +25,30 @@ jobs:
           set sc=##class(Security.Users).Modify("SuperUser",.p) write "MODIFY SuperUser sc=",sc,!
           halt
           EOF
-      - name: Search container filesystem for error literal
+      - name: Fetch int routine and search literals
         run: |
           mkdir -p probe
-          docker exec sco-ce-setup-sco-1 sh -c 'grep -rl "Upload type not supported" /usr/irissys/mgr 2>/dev/null | head -20' > probe/grep-files.txt || true
-          cat probe/grep-files.txt
-          docker exec sco-ce-setup-sco-1 sh -c 'ls /usr/irissys/mgr/SC 2>/dev/null | head; ls /usr/irissys/mgr | head -30' > probe/mgr-ls.txt || true
-          cat probe/mgr-ls.txt
-      - name: Bulkupload variants Q
-        run: |
-          python3 - <<'PYEOF' | tee probe/verify-log.txt
-          import base64, json, time, urllib.request, urllib.error, uuid
-          BASE = "http://localhost:52773/api/SC/scdata/v1"
-          AUTH = "Basic " + base64.b64encode(b"SuperUser:SYS").decode()
-          def req(method, url, body=None, ctype=None):
-              r = urllib.request.Request(url, data=body, method=method)
-              r.add_header("Authorization", AUTH)
-              if ctype: r.add_header("Content-Type", ctype)
+          for doc in "SC.Core.API.Data.BulkUploadApiImpl.1.int" "SC.Core.API.Data.BulkUploadApiImpl.int"; do
+            code=$(curl -s --max-time 30 -u "SuperUser:SYS" -o "probe/$doc.json" -w "%{http_code}" "http://localhost:52773/api/atelier/v1/SC/doc/$doc" || echo 000)
+            echo "$doc -> HTTP $code ($(wc -c < "probe/$doc.json") bytes)"
+          done
+          docker exec sco-ce-setup-sco-1 sh -c 'ls -la /usr/irissys/mgr/sc 2>/dev/null | head -20; grep -rl "Upload type" /usr/irissys/mgr/sc 2>/dev/null | head' > probe/sc-dir.txt || true
+          cat probe/sc-dir.txt
+          python3 - <<'PYEOF'
+          import json, glob, re
+          for f in sorted(glob.glob('probe/*.int.json')):
               try:
-                  with urllib.request.urlopen(r, timeout=60) as resp:
-                      return resp.status, resp.read().decode("utf-8", "replace")
-              except urllib.error.HTTPError as e:
-                  return e.code, e.read().decode("utf-8", "replace")
+                  d = json.load(open(f))
+                  content = d.get('result',{}).get('content') or []
               except Exception as e:
-                  return 0, str(e)
-          csv_bytes = open("dataset/carriers.csv","rb").read()
-          def multipart(parts):
-              boundary = "----py" + uuid.uuid4().hex
-              out = []
-              for name, filename, ctype, data in parts:
-                  head = f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\""
-                  if filename: head += f"; filename=\"{filename}\""
-                  head += "\r\n"
-                  if ctype: head += f"Content-Type: {ctype}\r\n"
-                  head += "\r\n"
-                  out.append(head.encode() + data + b"\r\n")
-              out.append(f"--{boundary}--\r\n".encode())
-              return b"".join(out), f"multipart/form-data; boundary={boundary}"
-          def bp_arr(items): return ("body", None, None, json.dumps(items).encode())
-          def fp(): return ("file", "carriers.csv", "text/csv", csv_bytes)
-          base = {"fileName":"carriers","fileType":"csv"}
-          variants = [
-              ("Q1 type=CSV caps", [bp_arr([dict(base, type="CSV", targetObject="Carrier")]), fp()]),
-              ("Q2 mappings nested", [bp_arr([dict(base, mappings={"targetObject":"Carrier","uploadType":"insert"})]), fp()]),
-              ("Q3 mapping nested", [bp_arr([dict(base, mapping={"ID":"uid","Name":"name","Type":"type","Status":"status"}, targetObject="Carrier", uploadType="insert")]), fp()]),
-              ("Q4 uploadSource=attachment", [bp_arr([dict(base, uploadSource="attachment", targetObject="Carrier", uploadType="insert")]), fp()]),
-              ("Q5 source=attachment", [bp_arr([dict(base, source="attachment", targetObject="Carrier", uploadType="insert")]), fp()]),
-              ("Q6 fileSource=local", [bp_arr([dict(base, fileSource="local", targetObject="Carrier", uploadType="insert")]), fp()]),
-              ("Q7 type=data", [bp_arr([dict(base, type="data", targetObject="Carrier")]), fp()]),
-              ("Q8 hasHeaderRow+delimiter+target+insert", [bp_arr([dict(base, hasHeaderRow="true", delimiter=",", targetObject="Carrier", uploadType="insert")]), fp()]),
-          ]
-          accepted = None
-          for label, parts in variants:
-              body_b, ctype = multipart(parts)
-              code, resp = req("POST", f"{BASE}/bulkupload", body_b, ctype)
-              print(f"\n[{label}] -> {code}")
-              print(resp[:700])
-              if 200 <= code < 300:
-                  accepted = label; break
-              time.sleep(2)
-          open("probe/accepted-variant.txt","w").write(str(accepted))
-          code, body = req("GET", f"{BASE}/carriers?limit=10")
-          print(f"\nGET carriers -> {code} {body[:1200]}")
+                  print(f, 'parse fail', e); continue
+              text = '\n'.join(content)
+              open(f.replace('.json','.txt'),'w').write(text)
+              print(f, 'lines', len(content))
+              # cetak baris yang menyebut Upload type / uploadType / targetObject / fileName
+              for i, line in enumerate(content):
+                  if re.search(r'Upload type|uploadType|targetObject|fileDetails|No file', line):
+                      print(i, line[:300])
           PYEOF
       - name: Upload probe artifact
         if: always()
