@@ -108,12 +108,15 @@ running SCO/IRIS instance (namespace `SC`):
 zpm "load /path/to/sc-developer-contest-setup"
 ```
 
-This installs `CrunchCo.REST`, copies the Embedded Python modules and
-dashboard into the IRIS python directory, and creates the `/crunchco`
-web application. Verify with `curl http://localhost:52773/crunchco/health`.
-(Dataset loading remains the Data API step in `install.sh`, because the
-contest CSVs belong in SCO's own data model.) Registry publication
-accompanies the Open Exchange listing.
+This is intended to install `CrunchCo.REST`, copy the Embedded Python
+modules and dashboard into the IRIS python directory, and create the
+`/crunchco` web application. Honest status: against the SCO Community
+Edition image, `zpm load` currently fails inside IPM's own module import
+(ERROR #5770, reproduced in CI — see `.github/workflows/packaging.yml`),
+so the Docker one-command install above is the proven path today and
+the IPM bonus is not claimed yet. (Dataset loading remains the Data API
+step in `install.sh`, because the contest CSVs belong in SCO's own data
+model.)
 
 ## Architecture
 
@@ -176,13 +179,14 @@ Browser ──► Web Gateway :52773 ──► /crunchco  (%CSP.REST, CrunchCo.R
 |---|---|---|
 | Embedded Python | 3 | All business logic in `crunchco/iris/crunchco.py`, executed inside IRIS via `[Language = python]` methods in `crunchco/iris/CrunchCo/REST.cls`; live `/crunchco/fefo/summary` returns 63.46% expiry risk from `SC_Data.*` |
 | Docker Container Usage | 2 | Root `docker-compose.yml` (SCO CE + Web Gateway) + `./crunchco/install.sh` one-command launch; clean-checkout install proven in GitHub Actions (`.github/workflows/packaging.yml`) |
-| IPM Package Deployment | 2 | `module.xml` (`crunchco-supply-chain-tools`); `zpm "load …"` installs class + Embedded Python modules + web app, verified in CI; registry publication with the Open Exchange listing |
+**Claimed total: 5 points.**
 
-**Claimed total: 7 points.**
-
-Planned before the deadline, not yet claimed: Video (3), First Article
-on Developer Community (2), Second Article (1), Complete the Survey (1),
-Online Demo (2).
+Planned before the deadline, not yet claimed: IPM Package Deployment (2)
+— `module.xml` is in the repo, but `zpm load` into the SCO Community
+Edition image currently fails inside IPM itself (ERROR #5770 on module
+import, reproduced in CI), so we do not claim it until a registry
+install is proven; Video (3), First Article on Developer Community (2),
+Second Article (1), Complete the Survey (1), Online Demo (2).
 
 ## Contest context
 Built for the InterSystems Programming Contest: Holiday Rush Supply
