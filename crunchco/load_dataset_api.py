@@ -84,7 +84,7 @@ def _order_map(owner_csv, owner_attr, with_type):
 def _order_line_map(order_attr):
     return {
         "ID": ("uid", "str"), "OrderId": (order_attr, "str"),
-        "lineNumber": ("lineNumber", "int"),
+        "lineNumber": ("lineNumber", "str"),
         "ProductId": ("productId", "str"),
         "Quantity": ("quantity", "num"), "UoM": ("unitOfMeasure", "str"),
         "Status": ("status", "str"), "Value": ("value", "num"),
@@ -95,12 +95,12 @@ def _order_line_map(order_attr):
 def _shipment_line_map(shipment_attr, order_attr, order_line_attr):
     return {
         "ID": ("uid", "str"), "ShipmentId": (shipment_attr, "str"),
-        "lineNumber": ("lineNumber", "int"),
+        "lineNumber": ("lineNumber", "str"),
         "OrderLineId": (order_line_attr, "str"),
         "OrderId": (order_attr, "str"),
         "OrderLineNumber": ("purchaseOrderLineNumber"
                             if order_attr == "purchaseOrderId"
-                            else "salesOrderLineNumber", "int"),
+                            else "salesOrderLineNumber", "str"),
         "ProductId": ("productId", "str"),
         "Quantity": ("quantityShipped", "num"),
         "UoM": ("unitOfMeasure", "str"),
@@ -218,8 +218,8 @@ def row_to_record(row, mapping):
                 parts = str(raw).split(",")
                 if len(parts) == 2:
                     try:
-                        record["latitude"] = float(parts[0])
-                        record["longitude"] = float(parts[1])
+                        record["latitude"] = parts[0].strip()
+                        record["longitude"] = parts[1].strip()
                     except ValueError:
                         pass
             continue
@@ -266,22 +266,84 @@ class Client:
                     return 0, f"connection error: {exc}"
 
 
-def count_records(body_text):
-    """Count records in a GET list response (list or wrapped dict)."""
+def extract_list(body_text):
     try:
         data = json.loads(body_text)
     except ValueError:
         return None
     if isinstance(data, list):
-        return len(data)
+        return data
     if isinstance(data, dict):
         for key in ("data", "records", "items", "results"):
             if isinstance(data.get(key), list):
-                return len(data[key])
+                return data[key]
+    return None
+
+
+def count_records(body_text):
+    """Count records in a GET list response (list or wrapped dict)."""
+    records = extract_list(body_text)
+    if records is not None:
+        return len(records)
+    try:
+        data = json.loads(body_text)
+    except ValueError:
+        return None
+    if isinstance(data, dict):
         for key in ("count", "total", "totalCount"):
             if isinstance(data.get(key), int):
                 return data[key]
     return None
+
+
+_PAGE_PARAM = {"name": None, "discovered": False}
+
+
+def verify_count(client, path):
+    """Count all records via GET paging (server caps limit at 100).
+
+    Discovers the paging parameter (offset/skip/page/start) once by
+    checking whether page 2 starts with a different uid.
+    Returns (count, sample_record) or (None, sample) if paging unknown.
+    """
+    _, body = client.request("GET", f"/{path}?limit=100")
+    page = extract_list(body)
+    if page is None:
+        return None, None
+    sample = page[0] if page else None
+    if len(page) < 100:
+        return len(page), sample
+    first_uid = page[0].get("uid")
+    if not _PAGE_PARAM["discovered"]:
+        for name, value in (("offset", 100), ("skip", 100),
+                            ("page", 2), ("start", 100)):
+            _, body2 = client.request(
+                "GET", f"/{path}?limit=100&{name}={value}")
+            page2 = extract_list(body2)
+            if page2 and page2[0].get("uid") != first_uid:
+                _PAGE_PARAM["name"] = name
+                print(f"paging param discovered: {name}", flush=True)
+                break
+        _PAGE_PARAM["discovered"] = True
+    name = _PAGE_PARAM["name"]
+    if name is None:
+        return None, sample
+    total = len(page)
+    step = 1
+    while True:
+        value = step + 1 if name == "page" else step * 100
+        _, body_n = client.request(
+            "GET", f"/{path}?limit=100&{name}={value}")
+        page_n = extract_list(body_n)
+        if not page_n:
+            break
+        total += len(page_n)
+        if len(page_n) < 100:
+            break
+        step += 1
+        if step > 200:  # safety: 20k pages never expected here
+            break
+    return total, sample
 
 
 def discover_path(client, candidates):
@@ -395,9 +457,10 @@ def main(argv=None):
             created, failures = load_object(
                 client, path, records, bool(batch_mode), args.workers)
 
-        # Verify count via GET (large limit; count list length).
-        _, list_body = client.request("GET", f"/{path}?limit=100000")
-        get_count = count_records(list_body)
+        # Verify count via GET paging (server caps limit at 100).
+        get_count, sample = verify_count(client, path)
+        if sample is not None:
+            print(f"  sample: {json.dumps(sample)[:300]}", flush=True)
         entry.update(created=created, failed=len(failures),
                      get_count=get_count,
                      failures=failures[:20],
