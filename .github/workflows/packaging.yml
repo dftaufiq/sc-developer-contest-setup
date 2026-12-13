@@ -23,12 +23,23 @@ jobs:
       - name: IPM package load (module.xml)
         run: |
           set -e
+          # SCO CE image ships without IPM; install it from the official
+          # intersystems/ipm release first (what a reviewer would do).
+          curl -sL -o /tmp/zpm.xml https://github.com/intersystems/ipm/releases/download/v0.10.11/zpm.xml
+          docker cp /tmp/zpm.xml crunchco-sco:/tmp/zpm.xml
+          docker exec -i crunchco-sco iris session IRIS -U SC <<'EOF' | tee /tmp/ipm-install.log
+          do $system.OBJ.Load("/tmp/zpm.xml","ck")
+          write "IPM-INSTALLER-DONE",!
+          halt
+          EOF
           mkdir -p /tmp/ipm-pkg && cp module.xml /tmp/ipm-pkg/ && cp -r crunchco /tmp/ipm-pkg/
           docker cp /tmp/ipm-pkg crunchco-sco:/tmp/crunchco-repo
-          docker exec -i crunchco-sco iris session IRIS -U SC <<'EOF'
+          docker exec -i crunchco-sco iris session IRIS -U SC <<'EOF' | tee /tmp/ipm-load.log
           zpm "load /tmp/crunchco-repo"
+          zpm "list"
           write "IPM-LOAD-DONE",!
           halt
           EOF
+          grep -qi "crunchco-supply-chain-tools" /tmp/ipm-load.log
           curl -sf http://localhost:52773/crunchco/health | head -c 300; echo
           echo "IPM OK"
