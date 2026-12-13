@@ -1,5 +1,6 @@
-name: Bulk Upload verifikasi (fase 5)
-# Fase 5: introspeksi class REST di container + varian body lanjutan.
+name: Bulk Upload verifikasi (fase 6)
+# Fase 6: body = JSON array file-details; butuh field type/uploadType.
+# Introspeksi properti class BulkUpload* + varian K.
 on:
   workflow_dispatch:
 jobs:
@@ -25,25 +26,19 @@ jobs:
           set sc=##class(Security.Users).Modify("SuperUser",.p) write "MODIFY SuperUser sc=",sc,!
           halt
           EOF
-      - name: Introspect REST dispatch and bulk classes
+      - name: Introspect BulkUpload classes
         run: |
           mkdir -p probe
-          docker exec -i sco-ce-setup-sco-1 iris session IRIS -U %SYS > probe/introspect-sys.txt 2>&1 <<'EOF' || true
-          set rs=##class(%ResultSet).%New("Security.Applications:List") do rs.Execute("*")
-          while rs.Next() { set n=rs.Get("Name") if n["scdata"!(n["scmodel") write n," dispatch=",rs.Get("DispatchClass")," ns=",rs.Get("NameSpace"),! }
+          docker exec -i sco-ce-setup-sco-1 iris session IRIS -U SC > probe/introspect.txt 2>&1 <<'EOF' || true
+          set rs=##class(%SQL.Statement).%ExecDirect(,"SELECT parent, Name, Type FROM %Dictionary.PropertyDefinition WHERE parent LIKE 'SC.Core.Data.Internal.BulkUpload%' ORDER BY parent, SequenceNumber")
+          while rs.%Next() { write rs.parent," :: ",rs.Name," : ",rs.Type,! }
+          write "---methods---",!
+          set rs=##class(%SQL.Statement).%ExecDirect(,"SELECT Name, FormalSpec FROM %Dictionary.MethodDefinition WHERE parent='SC.Core.API.Data.BulkUploadApiImpl'")
+          while rs.%Next() { write rs.Name,"(",rs.FormalSpec,")",! }
           halt
           EOF
-          cat probe/introspect-sys.txt
-          docker exec -i sco-ce-setup-sco-1 iris session IRIS -U SC > probe/introspect-sc.txt 2>&1 <<'EOF' || true
-          set rs=##class(%SQL.Statement).%ExecDirect(,"SELECT Name FROM %Dictionary.ClassDefinition WHERE Name LIKE 'SC.%Bulk%' OR Name LIKE 'SC.%Upload%'")
-          while rs.%Next() { write rs.Name,! }
-          write "---data api classes---",!
-          set rs=##class(%SQL.Statement).%ExecDirect(,"SELECT Name FROM %Dictionary.ClassDefinition WHERE Name LIKE 'SC.Core.API.Data.%'")
-          while rs.%Next() { write rs.Name,! }
-          halt
-          EOF
-          cat probe/introspect-sc.txt
-      - name: Bulkupload variants J
+          cat probe/introspect.txt
+      - name: Bulkupload variants K
         run: |
           python3 - <<'PYEOF' | tee probe/verify-log.txt
           import base64, json, time, urllib.request, urllib.error, uuid
@@ -73,16 +68,18 @@ jobs:
                   out.append(head.encode() + data + b"\r\n")
               out.append(f"--{boundary}--\r\n".encode())
               return b"".join(out), f"multipart/form-data; boundary={boundary}"
-          def bp(obj): return ("body", None, None, json.dumps(obj).encode())
-          def fp(name="file"): return (name, "carriers.csv", "text/csv", csv_bytes)
+          def bp_arr(items): return ("body", None, None, json.dumps(items).encode())
+          def fp(name="carriers.csv"): return (name, "carriers.csv", "text/csv", csv_bytes)
+          base = {"objectName":"Carrier","fileName":"carriers.csv"}
           variants = [
-              ("J1 body{fileDetails[{objectName,fileName}]}+file", [bp({"fileDetails":[{"objectName":"Carrier","fileName":"carriers.csv"}]}), fp()]),
-              ("J2 body{files[{objectName,name}]}+part carriers.csv", [bp({"files":[{"objectName":"Carrier","name":"carriers.csv"}]}), fp("carriers.csv")]),
-              ("J3 body{objectName,source{type,fileName}}+file", [bp({"objectName":"Carrier","source":{"type":"attachment","fileName":"carriers.csv"}}), fp()]),
-              ("J4 body{objectName,file}+part carriers.csv", [bp({"objectName":"Carrier","file":"carriers.csv"}), fp("carriers.csv")]),
-              ("J5 body{objectName,fileName}+part carriers.csv", [bp({"objectName":"Carrier","fileName":"carriers.csv"}), fp("carriers.csv")]),
-              ("J6 body{objectName,attachment{fileName}}+file", [bp({"objectName":"Carrier","attachment":{"fileName":"carriers.csv"}}), fp()]),
-              ("J7 body[{objectName,fileName}]+file", [("body",None,None,json.dumps([{"objectName":"Carrier","fileName":"carriers.csv"}]).encode()), fp()]),
+              ("K1 type=attachment", [bp_arr([dict(base, type="attachment")]), fp()]),
+              ("K2 type=file", [bp_arr([dict(base, type="file")]), fp()]),
+              ("K3 uploadType=attachment", [bp_arr([dict(base, uploadType="attachment")]), fp()]),
+              ("K4 type=csv", [bp_arr([dict(base, type="csv")]), fp()]),
+              ("K5 type=direct", [bp_arr([dict(base, type="direct")]), fp()]),
+              ("K6 uploadType=file", [bp_arr([dict(base, uploadType="file")]), fp()]),
+              ("K7 sourceType=attachment", [bp_arr([dict(base, sourceType="attachment")]), fp()]),
+              ("K8 type=Attachment cap", [bp_arr([dict(base, type="Attachment")]), fp()]),
           ]
           accepted = None
           for label, parts in variants:
@@ -94,10 +91,14 @@ jobs:
                   accepted = label; break
           open("probe/accepted-variant.txt","w").write(str(accepted))
           code, body = req("GET", f"{BASE}/bulkupload/details/uploadIds")
-          print(f"\nGET uploadIds -> {code} {body[:500]}")
-          try: uids = json.loads(body).get("uids", [])
-          except Exception: uids = []
+          print(f"\nGET uploadIds -> {code} {body[:900]}")
+          try:
+              raw = json.loads(body).get("uids", [])
+              uids = [u.get("UID") if isinstance(u, dict) else u for u in raw]
+          except Exception:
+              uids = []
           for uid in uids:
+              if not uid: continue
               for i in range(15):
                   code, body = req("GET", f"{BASE}/bulkupload/{uid}")
                   print(f"GET bulkupload/{uid} try{i} -> {code} {body[:700]}")
