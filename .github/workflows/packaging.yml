@@ -27,20 +27,15 @@ jobs:
           # intersystems/ipm release first (what a reviewer would do).
           curl -sL -o /tmp/zpm.xml https://github.com/intersystems/ipm/releases/download/v0.10.11/zpm.xml
           docker cp /tmp/zpm.xml crunchco-sco:/tmp/zpm.xml
-          docker exec -i crunchco-sco iris session IRIS -U %SYS <<'EOF' | tee /tmp/ipm-install.log
+          docker exec -i crunchco-sco iris session IRIS -U SC <<'EOF' | tee /tmp/ipm-install.log
           do $system.OBJ.Load("/tmp/zpm.xml","ck")
           write "IPM-INSTALLER-DONE",!
-          halt
-          EOF
-          docker exec -i crunchco-sco iris session IRIS -U %SYS <<'EOF' | tee /tmp/ipm-enable.log
-          zpm "enable -globally"
-          write "IPM-ENABLE-DONE",!
           halt
           EOF
           mkdir -p /tmp/ipm-pkg && cp module.xml /tmp/ipm-pkg/ && cp -r crunchco /tmp/ipm-pkg/
           docker cp /tmp/ipm-pkg crunchco-sco:/tmp/crunchco-repo
           docker exec -i crunchco-sco iris session IRIS -U SC <<'EOF' | tee /tmp/ipm-load.log
-          zpm "load /tmp/crunchco-repo"
+          zpm "load /tmp/crunchco-repo -v"
           zpm "list"
           write "IPM-LOAD-DONE",!
           halt
