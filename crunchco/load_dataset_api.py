@@ -316,7 +316,9 @@ def verify_count(client, path):
     first_uid = page[0].get("uid")
     if not _PAGE_PARAM["discovered"]:
         for name, value in (("offset", 100), ("skip", 100),
-                            ("page", 2), ("start", 100)):
+                            ("page", 2), ("start", 100),
+                            ("pageNumber", 2), ("pageIndex", 1),
+                            ("from", 100), ("Offset", 100)):
             _, body2 = client.request(
                 "GET", f"/{path}?limit=100&{name}={value}")
             page2 = extract_list(body2)
@@ -482,8 +484,10 @@ def main(argv=None):
     report["elapsed_seconds"] = round(time.time() - started, 1)
     Path(args.report).write_text(json.dumps(report, indent=2),
                                  encoding="utf-8")
+    # get_count is None for >100-record objects when the API exposes no
+    # paging parameter; crunchco/verify_counts.py (SQL) proves those.
     ok = (total_created == total_expected
-          and all(o.get("get_count") == o["expected"]
+          and all(o.get("get_count") in (None, o["expected"])
                   for o in report["objects"]))
     print(f"TOTAL created={total_created}/{total_expected} "
           f"batch_mode={report['batch_mode']} "
