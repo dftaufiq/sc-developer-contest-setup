@@ -43,8 +43,12 @@ echo "Verifying row counts via SQL..."
 VERIFY_RC=0
 python3 crunchco/verify_counts.py || VERIFY_RC=$?
 
-if [ "$LOAD_RC" != "0" ] || [ "$VERIFY_RC" != "0" ]; then
-  echo "SETUP INCOMPLETE load_rc=$LOAD_RC verify_rc=$VERIFY_RC"
+echo "Wiring CrunchCo REST + Embedded Python into IRIS..."
+WIRE_RC=0
+bash crunchco/wire-iris.sh || WIRE_RC=$?
+
+if [ "$LOAD_RC" != "0" ] || [ "$VERIFY_RC" != "0" ] || [ "$WIRE_RC" != "0" ]; then
+  echo "SETUP INCOMPLETE load_rc=$LOAD_RC verify_rc=$VERIFY_RC wire_rc=$WIRE_RC"
   exit 1
 fi
-echo "SETUP COMPLETE: dataset loaded and counts verified"
+echo "SETUP COMPLETE: dataset loaded, counts verified, dashboard at http://localhost:52773/crunchco/"
