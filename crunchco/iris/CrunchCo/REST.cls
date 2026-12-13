@@ -102,4 +102,27 @@ import crunchco_iris
 return crunchco_iris.humidity_alerts_json(rh if rh != "" else None)
 }
 
+/// Create (or update) the /crunchco web application. Called by the IPM
+/// module.xml <Invoke> on package install; wire-iris.sh does the same
+/// for the Docker install path.
+ClassMethod InstallWebApp() As %Status
+{
+	new $namespace
+	set $namespace = "%SYS"
+	kill props
+	set props("NameSpace") = "SC"
+	set props("DispatchClass") = "CrunchCo.REST"
+	set props("AutheEnabled") = 64
+	set props("Enabled") = 1
+	set props("MatchRoles") = ":%All"
+	set props("Description") = "CrunchCo Supply Chain Tools (Embedded Python + %CSP.REST)"
+	set props("Name") = "/crunchco"
+	if ##class(Security.Applications).Exists("/crunchco") {
+		set sc = ##class(Security.Applications).Modify("/crunchco", .props)
+	} else {
+		set sc = ##class(Security.Applications).Create("/crunchco", .props)
+	}
+	quit sc
+}
+
 }
