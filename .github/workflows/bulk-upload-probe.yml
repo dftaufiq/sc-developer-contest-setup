@@ -1,6 +1,5 @@
-name: Bulk Upload verifikasi (fase 4)
-# Fase 4: body = form field polos berisi JSON (tanpa Content-Type part).
-# H1 gagal "No file details provided" -> file details harus di dalam JSON body.
+name: Bulk Upload verifikasi (fase 5)
+# Fase 5: introspeksi class REST di container + varian body lanjutan.
 on:
   workflow_dispatch:
 jobs:
@@ -26,15 +25,30 @@ jobs:
           set sc=##class(Security.Users).Modify("SuperUser",.p) write "MODIFY SuperUser sc=",sc,!
           halt
           EOF
-      - name: Bulkupload file-details variants
+      - name: Introspect REST dispatch and bulk classes
         run: |
           mkdir -p probe
+          docker exec -i sco-ce-setup-sco-1 iris session IRIS -U %SYS > probe/introspect-sys.txt 2>&1 <<'EOF' || true
+          set rs=##class(%ResultSet).%New("Security.Applications:List") do rs.Execute("*")
+          while rs.Next() { set n=rs.Get("Name") if n["scdata"!(n["scmodel") write n," dispatch=",rs.Get("DispatchClass")," ns=",rs.Get("NameSpace"),! }
+          halt
+          EOF
+          cat probe/introspect-sys.txt
+          docker exec -i sco-ce-setup-sco-1 iris session IRIS -U SC > probe/introspect-sc.txt 2>&1 <<'EOF' || true
+          set rs=##class(%SQL.Statement).%ExecDirect(,"SELECT Name FROM %Dictionary.ClassDefinition WHERE Name LIKE 'SC.%Bulk%' OR Name LIKE 'SC.%Upload%'")
+          while rs.%Next() { write rs.Name,! }
+          write "---data api classes---",!
+          set rs=##class(%SQL.Statement).%ExecDirect(,"SELECT Name FROM %Dictionary.ClassDefinition WHERE Name LIKE 'SC.Core.API.Data.%'")
+          while rs.%Next() { write rs.Name,! }
+          halt
+          EOF
+          cat probe/introspect-sc.txt
+      - name: Bulkupload variants J
+        run: |
           python3 - <<'PYEOF' | tee probe/verify-log.txt
           import base64, json, time, urllib.request, urllib.error, uuid
-
           BASE = "http://localhost:52773/api/SC/scdata/v1"
           AUTH = "Basic " + base64.b64encode(b"SuperUser:SYS").decode()
-
           def req(method, url, body=None, ctype=None):
               r = urllib.request.Request(url, data=body, method=method)
               r.add_header("Authorization", AUTH)
@@ -46,11 +60,7 @@ jobs:
                   return e.code, e.read().decode("utf-8", "replace")
               except Exception as e:
                   return 0, str(e)
-
           csv_bytes = open("dataset/carriers.csv","rb").read()
-          csv_text = csv_bytes.decode()
-          b64 = base64.b64encode(csv_bytes).decode()
-
           def multipart(parts):
               boundary = "----py" + uuid.uuid4().hex
               out = []
@@ -63,20 +73,16 @@ jobs:
                   out.append(head.encode() + data + b"\r\n")
               out.append(f"--{boundary}--\r\n".encode())
               return b"".join(out), f"multipart/form-data; boundary={boundary}"
-
-          def body_part(obj):
-              return ("body", None, None, json.dumps(obj).encode())
-          def file_part(name="file"):
-              return (name, "carriers.csv", "text/csv", csv_bytes)
-
+          def bp(obj): return ("body", None, None, json.dumps(obj).encode())
+          def fp(name="file"): return (name, "carriers.csv", "text/csv", csv_bytes)
           variants = [
-              ("I1 body{objectName,fileName}+file", [body_part({"objectName":"Carrier","fileName":"carriers.csv"}), file_part()]),
-              ("I2 body{objectName,fileDetails{fileName}}+file", [body_part({"objectName":"Carrier","fileDetails":{"fileName":"carriers.csv"}}), file_part()]),
-              ("I3 body{objectName,files[{fileName}]}+file", [body_part({"objectName":"Carrier","files":[{"fileName":"carriers.csv"}]}), file_part()]),
-              ("I4 body{objectName,fileContent=csv}", [body_part({"objectName":"Carrier","fileName":"carriers.csv","fileContent":csv_text})]),
-              ("I5 body{objectName,content=b64,fileName}", [body_part({"objectName":"Carrier","fileName":"carriers.csv","content":b64})]),
-              ("I6 body{objectName}+attachment part", [body_part({"objectName":"Carrier","fileName":"carriers.csv"}), file_part("attachment")]),
-              ("I7 body{objectName,fileDetails{fileName,content=b64}}", [body_part({"objectName":"Carrier","fileDetails":{"fileName":"carriers.csv","content":b64}})]),
+              ("J1 body{fileDetails[{objectName,fileName}]}+file", [bp({"fileDetails":[{"objectName":"Carrier","fileName":"carriers.csv"}]}), fp()]),
+              ("J2 body{files[{objectName,name}]}+part carriers.csv", [bp({"files":[{"objectName":"Carrier","name":"carriers.csv"}]}), fp("carriers.csv")]),
+              ("J3 body{objectName,source{type,fileName}}+file", [bp({"objectName":"Carrier","source":{"type":"attachment","fileName":"carriers.csv"}}), fp()]),
+              ("J4 body{objectName,file}+part carriers.csv", [bp({"objectName":"Carrier","file":"carriers.csv"}), fp("carriers.csv")]),
+              ("J5 body{objectName,fileName}+part carriers.csv", [bp({"objectName":"Carrier","fileName":"carriers.csv"}), fp("carriers.csv")]),
+              ("J6 body{objectName,attachment{fileName}}+file", [bp({"objectName":"Carrier","attachment":{"fileName":"carriers.csv"}}), fp()]),
+              ("J7 body[{objectName,fileName}]+file", [("body",None,None,json.dumps([{"objectName":"Carrier","fileName":"carriers.csv"}]).encode()), fp()]),
           ]
           accepted = None
           for label, parts in variants:
@@ -84,17 +90,9 @@ jobs:
               code, resp = req("POST", f"{BASE}/bulkupload", body_b, ctype)
               print(f"\n[{label}] -> {code}")
               print(resp[:900])
-              uid = None
-              try: uid = json.loads(resp).get("uploadId")
-              except Exception: pass
-              if uid:
-                  c2, r2 = req("POST", f"{BASE}/bulkupload/error", json.dumps({"uploadId":uid}).encode(), "application/json")
-                  print(f"  error-detail -> {c2} {r2[:600]}")
               if 200 <= code < 300:
-                  accepted = label
-                  break
+                  accepted = label; break
           open("probe/accepted-variant.txt","w").write(str(accepted))
-
           code, body = req("GET", f"{BASE}/bulkupload/details/uploadIds")
           print(f"\nGET uploadIds -> {code} {body[:500]}")
           try: uids = json.loads(body).get("uids", [])
@@ -103,13 +101,10 @@ jobs:
               for i in range(15):
                   code, body = req("GET", f"{BASE}/bulkupload/{uid}")
                   print(f"GET bulkupload/{uid} try{i} -> {code} {body[:700]}")
-                  low = body.lower()
-                  if any(s in low for s in ['"complete"','"failed"','"success"','"done"']):
-                      break
+                  if any(s in body.lower() for s in ['"complete"','"failed"','"success"','"done"']): break
                   time.sleep(4)
           code, body = req("GET", f"{BASE}/carriers?limit=10")
           print(f"\nGET carriers -> {code} {body[:1200]}")
-          open("probe/carriers-after.json","w").write(body)
           PYEOF
       - name: Upload probe artifact
         if: always()
