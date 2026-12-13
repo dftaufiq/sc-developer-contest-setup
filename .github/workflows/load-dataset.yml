@@ -1,0 +1,25 @@
+name: Load dataset ke SCO (JSON per record)
+# Load 17 CSV kontes ke instance SCO hidup lewat Data API
+# (POST JSON per record; jalur terbukti 13 Des 2026).
+on:
+  workflow_dispatch:
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup SCO + auth fix + load dataset
+        run: bash crunchco/setup-crunchco.sh
+      - name: Upload load report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: load-report
+          path: crunchco/load-report.json
+          if-no-files-found: warn
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          docker ps -a --format 'table {{.Names}}\t{{.Status}}'
+          docker logs sco-ce-setup-sco-1 --tail=100 2>&1 || true
