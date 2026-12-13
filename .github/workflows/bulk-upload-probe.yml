@@ -1,6 +1,7 @@
-name: Bulk Upload probe (fase 1b)
-# Fase 1b: kredensial dari sco-workbench/.env (SCO_USER/SCO_PASSWORD),
-# probe ulang Data API + spec + cara Workbench backend memanggil scdata.
+name: Bulk Upload probe (fase 1c)
+# Fase 1c: SuperUser/SYS dari .env Workbench ditolak 401 oleh Data API.
+# Periksa user di dalam container via iris session, reset password +
+# matikan ChangePassword, lalu probe ulang Data API lengkap.
 on:
   workflow_dispatch:
 jobs:
@@ -20,15 +21,30 @@ jobs:
           done
           docker ps -a --format 'table {{.Names}}\t{{.Status}}'
           if [ "$PORTAL_OK" != "1" ]; then echo "PORTAL FAIL"; docker logs sco-ce-setup-sco-1 --tail=100 2>&1 || true; exit 1; fi
-      - name: Probe Data API with Workbench credentials
+      - name: Inspect and fix SuperUser account inside container
         run: |
           mkdir -p probe
-          SCO_USER=$(grep -E '^SCO_USER=' sco-workbench/.env | cut -d= -f2-)
-          SCO_PASSWORD=$(grep -E '^SCO_PASSWORD=' sco-workbench/.env | cut -d= -f2-)
-          echo "user=$SCO_USER password_len=${#SCO_PASSWORD}"
+          docker exec -i sco-ce-setup-sco-1 iris session IRIS -U %SYS > probe/iris-user-fix.txt 2>&1 <<'EOF' || true
+          set sc=##class(Security.Users).Get("SuperUser",.p) write "GET SuperUser sc=",sc," enabled=",$get(p("Enabled"))," changepw=",$get(p("ChangePassword"))," roles=",$get(p("Roles")),!
+          set sc=##class(Security.Users).Get("_SYSTEM",.q) write "GET _SYSTEM sc=",sc," enabled=",$get(q("Enabled"))," changepw=",$get(q("ChangePassword")),!
+          kill p set p("Password")="SYS" set p("ChangePassword")=0 set p("PasswordNeverExpires")=1 set p("Enabled")=1
+          set sc=##class(Security.Users).Modify("SuperUser",.p) write "MODIFY SuperUser sc=",sc,!
+          kill p set p("Password")="SYS" set p("ChangePassword")=0 set p("PasswordNeverExpires")=1 set p("Enabled")=1
+          set sc=##class(Security.Users).Modify("_SYSTEM",.p) write "MODIFY _SYSTEM sc=",sc,!
+          halt
+          EOF
+          cat probe/iris-user-fix.txt
+      - name: Probe Data API after fix
+        run: |
+          mkdir -p probe
           BASE="http://localhost:52773/api/SC/scdata/v1"
+          for cred in "SuperUser:SYS" "_SYSTEM:SYS"; do
+            code=$(curl -s --max-time 30 -u "$cred" -o /dev/null -w "%{http_code}" "$BASE/backend-version" || echo 000)
+            echo "backend-version as ${cred%%:*} -> HTTP $code" | tee -a probe/summary.txt
+          done
+          AUTH="SuperUser:SYS"
           probe_get() {
-            code=$(curl -s --max-time 30 -u "$SCO_USER:$SCO_PASSWORD" -o "probe/$1.body" -w "%{http_code}" "$2" || echo "000")
+            code=$(curl -s --max-time 30 -u "$AUTH" -o "probe/$1.body" -w "%{http_code}" "$2" || echo "000")
             echo "$1 -> HTTP $code ($(wc -c < "probe/$1.body") bytes) $2" | tee -a probe/summary.txt
           }
           probe_get backend-version "$BASE/backend-version"
@@ -41,20 +57,12 @@ jobs:
           probe_get spec-swagger "$BASE/swagger.json"
           probe_get carriers-sample "$BASE/carriers?limit=2"
           probe_get suppliers-sample "$BASE/suppliers?limit=2"
-          # uploadIds: Workbench source mengomentari POST; coba GET dan POST
           probe_get bulkupload-jobs-get "$BASE/bulkupload/details/uploadIds"
-          code=$(curl -s --max-time 30 -u "$SCO_USER:$SCO_PASSWORD" -X POST -H 'Content-Type: application/json' -d '{}' -o probe/bulkupload-jobs-post.body -w "%{http_code}" "$BASE/bulkupload/details/uploadIds" || echo 000)
+          code=$(curl -s --max-time 30 -u "$AUTH" -X POST -H 'Content-Type: application/json' -d '{}' -o probe/bulkupload-jobs-post.body -w "%{http_code}" "$BASE/bulkupload/details/uploadIds" || echo 000)
           echo "bulkupload-jobs-post -> HTTP $code ($(wc -c < probe/bulkupload-jobs-post.body) bytes)" | tee -a probe/summary.txt
           echo "=== summary ==="; cat probe/summary.txt
-          echo "=== backend-version body ==="; head -c 500 probe/backend-version.body; echo
-          echo "=== carriers body ==="; head -c 500 probe/carriers-sample.body; echo
-      - name: Grep Workbench backend scdata usage
-        run: |
-          mkdir -p probe
-          grep -rni "scdata" sco-workbench/backend/src sco-workbench/frontend/src --include='*.ts' --include='*.tsx' -l 2>/dev/null | head -30 > probe/workbench-scdata-files.txt || true
-          cat probe/workbench-scdata-files.txt
-          grep -rni "bulkupload\|scdata/v1" sco-workbench/backend/src --include='*.ts' -A 8 -B 4 2>/dev/null | head -500 > probe/workbench-backend-snippets.txt || true
-          wc -l probe/workbench-backend-snippets.txt
+          echo "=== backend-version ==="; head -c 300 probe/backend-version.body; echo
+          echo "=== carriers ==="; head -c 600 probe/carriers-sample.body; echo
       - name: Upload probe artifact
         if: always()
         uses: actions/upload-artifact@v4
