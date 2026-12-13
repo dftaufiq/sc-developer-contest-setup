@@ -23,7 +23,8 @@ jobs:
       - name: IPM package load (module.xml)
         run: |
           set -e
-          docker cp . crunchco-sco:/tmp/crunchco-repo
+          mkdir -p /tmp/ipm-pkg && cp module.xml /tmp/ipm-pkg/ && cp -r crunchco /tmp/ipm-pkg/
+          docker cp /tmp/ipm-pkg crunchco-sco:/tmp/crunchco-repo
           docker exec -i crunchco-sco iris session IRIS -U SC <<'EOF'
           zpm "load /tmp/crunchco-repo"
           write "IPM-LOAD-DONE",!
