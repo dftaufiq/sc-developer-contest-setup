@@ -34,9 +34,17 @@ halt
 EOF
 
 echo "Loading dataset (17 CSVs) via Data API..."
+LOAD_RC=0
 python3 crunchco/load_dataset_api.py \
   --dataset-dir dataset \
-  --report crunchco/load-report.json
+  --report crunchco/load-report.json || LOAD_RC=$?
 
 echo "Verifying row counts via SQL..."
-python3 crunchco/verify_counts.py
+VERIFY_RC=0
+python3 crunchco/verify_counts.py || VERIFY_RC=$?
+
+if [ "$LOAD_RC" != "0" ] || [ "$VERIFY_RC" != "0" ]; then
+  echo "SETUP INCOMPLETE load_rc=$LOAD_RC verify_rc=$VERIFY_RC"
+  exit 1
+fi
+echo "SETUP COMPLETE: dataset loaded and counts verified"
