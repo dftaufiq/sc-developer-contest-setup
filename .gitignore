@@ -2,3 +2,6 @@ sco-workbench/
 sco-ce-setup/
 .DS_Store
 __pycache__/
+external/
+crunchco/load-report.json
+crunchco/humidity_readings.json
