@@ -1,14 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- IPM package for CrunchCo Supply Chain Tools.
-     Install into a running SCO/IRIS instance (namespace SC) with:
-       zpm "load /path/to/this/repo"
-     or, once published to the IPM registry / Open Exchange:
-       zpm "install crunchco-supply-chain-tools"
-     The package installs the CrunchCo.REST dispatch class and copies the
-     Embedded Python modules + dashboard into the IRIS python directory.
-     Dataset loading stays with crunchco/install.sh (Data API), because the
-     17 contest CSVs are loaded through SCO's own Data API, not IPM. -->
-<Export generator="IRIS" version="26">
+<Export generator="Cache" version="25">
 <Document name="crunchco-supply-chain-tools.ZPM">
 <Module>
   <Name>crunchco-supply-chain-tools</Name>
