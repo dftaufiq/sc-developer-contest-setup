@@ -1,10 +1,6 @@
-name: Bulk Upload probe (fase 1)
-# Verifikasi format Bulk Upload SCO (13 Des 2026, persetujuan Dias).
-# Fase 1: nyalakan SCO via setup.sh, lalu probe Data API:
-#  - daftar objek + atribut objek kunci (nama atribut SCO persis)
-#  - spec OpenAPI/Swagger yang melekat di instance (format bulkupload persis)
-#  - source Workbench hasil clone (bagaimana Workbench memanggil bulkupload)
-# Hasil probe di-upload sebagai artifact "probe".
+name: Bulk Upload probe (fase 1b)
+# Fase 1b: kredensial dari sco-workbench/.env (SCO_USER/SCO_PASSWORD),
+# probe ulang Data API + spec + cara Workbench backend memanggil scdata.
 on:
   workflow_dispatch:
 jobs:
@@ -24,38 +20,41 @@ jobs:
           done
           docker ps -a --format 'table {{.Names}}\t{{.Status}}'
           if [ "$PORTAL_OK" != "1" ]; then echo "PORTAL FAIL"; docker logs sco-ce-setup-sco-1 --tail=100 2>&1 || true; exit 1; fi
-      - name: Probe Data API
+      - name: Probe Data API with Workbench credentials
         run: |
           mkdir -p probe
+          SCO_USER=$(grep -E '^SCO_USER=' sco-workbench/.env | cut -d= -f2-)
+          SCO_PASSWORD=$(grep -E '^SCO_PASSWORD=' sco-workbench/.env | cut -d= -f2-)
+          echo "user=$SCO_USER password_len=${#SCO_PASSWORD}"
           BASE="http://localhost:52773/api/SC/scdata/v1"
-          AUTH="superuser:SYS"
-          probe_get() {  # $1=name $2=url
-            code=$(curl -s --max-time 30 -u "$AUTH" -o "probe/$1.body" -w "%{http_code}" "$2" || echo "000")
+          probe_get() {
+            code=$(curl -s --max-time 30 -u "$SCO_USER:$SCO_PASSWORD" -o "probe/$1.body" -w "%{http_code}" "$2" || echo "000")
             echo "$1 -> HTTP $code ($(wc -c < "probe/$1.body") bytes) $2" | tee -a probe/summary.txt
           }
+          probe_get backend-version "$BASE/backend-version"
           probe_get objects-list "$BASE/objects"
           for obj in Carrier Location Supplier Customer Product BillOfMaterial ProductInventory InventoryThreshold DemandPlan PurchaseOrder PurchaseOrderLine SupplyShipment SupplyShipmentLine SalesOrder SalesOrderLine SalesShipment SalesShipmentLine; do
             probe_get "object-$obj" "$BASE/objects/$obj"
           done
-          # Kandidat spec OpenAPI/Swagger
           probe_get spec-underscore "$BASE/_spec"
           probe_get spec-openapi "$BASE/openapi.json"
           probe_get spec-swagger "$BASE/swagger.json"
-          probe_get spec-root "http://localhost:52773/api/SC/scdata/v1"
-          # Daftar job bulk upload yang sudah ada (harusnya kosong)
-          probe_get bulkupload-jobs "$BASE/bulkupload/details/uploadIds"
-          # Contoh data yang sudah ada di instance (cek data contoh bawaan)
           probe_get carriers-sample "$BASE/carriers?limit=2"
           probe_get suppliers-sample "$BASE/suppliers?limit=2"
+          # uploadIds: Workbench source mengomentari POST; coba GET dan POST
+          probe_get bulkupload-jobs-get "$BASE/bulkupload/details/uploadIds"
+          code=$(curl -s --max-time 30 -u "$SCO_USER:$SCO_PASSWORD" -X POST -H 'Content-Type: application/json' -d '{}' -o probe/bulkupload-jobs-post.body -w "%{http_code}" "$BASE/bulkupload/details/uploadIds" || echo 000)
+          echo "bulkupload-jobs-post -> HTTP $code ($(wc -c < probe/bulkupload-jobs-post.body) bytes)" | tee -a probe/summary.txt
           echo "=== summary ==="; cat probe/summary.txt
-      - name: Grep Workbench source for bulkupload usage
+          echo "=== backend-version body ==="; head -c 500 probe/backend-version.body; echo
+          echo "=== carriers body ==="; head -c 500 probe/carriers-sample.body; echo
+      - name: Grep Workbench backend scdata usage
         run: |
           mkdir -p probe
-          grep -rni "bulkupload" sco-workbench --include='*.ts' --include='*.tsx' --include='*.js' --include='*.md' -l 2>/dev/null | head -30 > probe/workbench-bulkupload-files.txt || true
-          cat probe/workbench-bulkupload-files.txt
-          # Snippet konteks di sekitar pemanggilan bulkupload (dibatasi)
-          grep -rni "bulkupload" sco-workbench --include='*.ts' --include='*.tsx' --include='*.js' -A 6 -B 6 2>/dev/null | head -400 > probe/workbench-bulkupload-snippets.txt || true
-          wc -l probe/workbench-bulkupload-snippets.txt
+          grep -rni "scdata" sco-workbench/backend/src sco-workbench/frontend/src --include='*.ts' --include='*.tsx' -l 2>/dev/null | head -30 > probe/workbench-scdata-files.txt || true
+          cat probe/workbench-scdata-files.txt
+          grep -rni "bulkupload\|scdata/v1" sco-workbench/backend/src --include='*.ts' -A 8 -B 4 2>/dev/null | head -500 > probe/workbench-backend-snippets.txt || true
+          wc -l probe/workbench-backend-snippets.txt
       - name: Upload probe artifact
         if: always()
         uses: actions/upload-artifact@v4
