@@ -1,5 +1,5 @@
-name: Bulk Upload verifikasi (fase 8)
-# Fase 8: uploadType VALUELIST = update/insert/upsert (dari introspeksi).
+name: Bulk Upload verifikasi (fase 9)
+# Fase 9: fileName/fileType dikenali; cari kunci target/mode yang benar.
 on:
   workflow_dispatch:
 jobs:
@@ -25,9 +25,20 @@ jobs:
           set sc=##class(Security.Users).Modify("SuperUser",.p) write "MODIFY SuperUser sc=",sc,!
           halt
           EOF
-      - name: Bulkupload variants M
+      - name: Introspect helper descriptions
         run: |
           mkdir -p probe
+          docker exec -i sco-ce-setup-sco-1 iris session IRIS -U SC > probe/introspect.txt 2>&1 <<'EOF' || true
+          set rs=##class(%SQL.Statement).%ExecDirect(,"SELECT parent, Name, Description FROM %Dictionary.MethodDefinition WHERE parent IN ('SC.Core.API.Data.BulkUploadApiImpl','SC.Core.EmbeddedPython.BulkUploadHelper') AND Description IS NOT NULL")
+          while rs.%Next() { write rs.parent," :: ",rs.Name," desc=",rs.Description,! }
+          write "---class desc---",!
+          set rs=##class(%SQL.Statement).%ExecDirect(,"SELECT Name, Description FROM %Dictionary.ClassDefinition WHERE Name LIKE 'SC.Core.Data.Internal.BulkUpload%' OR Name='SC.Core.API.Data.BulkUploadApiImpl'")
+          while rs.%Next() { write rs.Name," desc=",rs.Description,! }
+          halt
+          EOF
+          cat probe/introspect.txt
+      - name: Bulkupload variants N
+        run: |
           python3 - <<'PYEOF' | tee probe/verify-log.txt
           import base64, json, time, urllib.request, urllib.error, uuid
           BASE = "http://localhost:52773/api/SC/scdata/v1"
@@ -59,29 +70,30 @@ jobs:
           def bp_arr(items): return ("body", None, None, json.dumps(items).encode())
           def fp(name="carriers.csv"): return (name, "carriers.csv", "text/csv", csv_bytes)
           variants = [
-              ("M1 targetObject+insert", [bp_arr([{"targetObject":"Carrier","fileName":"carriers.csv","uploadType":"insert"}]), fp()]),
-              ("M2 objectName+insert", [bp_arr([{"objectName":"Carrier","fileName":"carriers.csv","uploadType":"insert"}]), fp()]),
-              ("M3 targetObject+upsert", [bp_arr([{"targetObject":"Carrier","fileName":"carriers.csv","uploadType":"upsert"}]), fp()]),
-              ("M4 targetObject+insert+fileType csv", [bp_arr([{"targetObject":"Carrier","fileName":"carriers.csv","uploadType":"insert","fileType":"csv"}]), fp()]),
+              ("N1 fileName tanpa ext + fileType csv", [bp_arr([{"fileName":"carriers","fileType":"csv","targetObject":"Carrier","uploadType":"insert"}]), fp()]),
+              ("N2 tableName", [bp_arr([{"fileName":"carriers","fileType":"csv","tableName":"Carrier","uploadType":"insert"}]), fp()]),
+              ("N3 object", [bp_arr([{"fileName":"carriers","fileType":"csv","object":"Carrier","uploadType":"insert"}]), fp()]),
+              ("N4 entity+mode", [bp_arr([{"fileName":"carriers","fileType":"csv","entity":"Carrier","mode":"insert"}]), fp()]),
+              ("N5 fileSource attachment", [bp_arr([{"fileName":"carriers","fileType":"csv","targetObject":"Carrier","fileSource":"attachment","uploadType":"insert"}]), fp()]),
+              ("N6 fileType CSV caps", [bp_arr([{"fileName":"carriers","fileType":"CSV","targetObject":"Carrier","uploadType":"insert"}]), fp()]),
+              ("N7 mappingType+objectName", [bp_arr([{"fileName":"carriers","fileType":"csv","objectName":"Carrier","mappingType":"insert"}]), fp()]),
+              ("N8 type=insert", [bp_arr([{"fileName":"carriers","fileType":"csv","targetObject":"Carrier","type":"insert"}]), fp()]),
           ]
           accepted = None
           for label, parts in variants:
               body_b, ctype = multipart(parts)
               code, resp = req("POST", f"{BASE}/bulkupload", body_b, ctype)
               print(f"\n[{label}] -> {code}")
-              print(resp[:900])
+              print(resp[:700])
               if 200 <= code < 300:
                   accepted = label; break
-              # beri jeda agar job async sempat jalan sebelum varian berikut
-              time.sleep(3)
-              c2, r2 = req("GET", f"{BASE}/carriers?limit=10")
-              print(f"  carriers now -> {c2} {r2[:400]}")
+              time.sleep(2)
           open("probe/accepted-variant.txt","w").write(str(accepted))
           code, body = req("GET", f"{BASE}/bulkupload/details/uploadIds")
-          print(f"\nGET uploadIds -> {code} {body[:900]}")
+          print(f"\nGET uploadIds -> {code} {body[:500]}")
           try:
               raw = json.loads(body).get("uids", [])
-              uids = [u.get("UID") if isinstance(u, dict) else u for u in raw][:4]
+              uids = [u.get("UID") if isinstance(u, dict) else u for u in raw][:3]
           except Exception:
               uids = []
           for uid in uids:
@@ -91,8 +103,6 @@ jobs:
                   print(f"GET bulkupload/{uid} try{i} -> {code} {body[:800]}")
                   if any(s in body.lower() for s in ['"complete"','"failed"','"success"','"done"']): break
                   time.sleep(4)
-              code, body = req("POST", f"{BASE}/bulkupload/error", json.dumps({"uploadId":uid}).encode(), "application/json")
-              print(f"POST error {uid} -> {code} {body[:600]}")
           code, body = req("GET", f"{BASE}/carriers?limit=10")
           print(f"\nGET carriers -> {code} {body[:1200]}")
           PYEOF
