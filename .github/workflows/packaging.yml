@@ -32,8 +32,8 @@ jobs:
           write "IPM-INSTALLER-DONE",!
           halt
           EOF
-          docker exec -i crunchco-sco iris session IRIS -U SC <<'EOF' | tee /tmp/ipm-enable.log
-          zpm "enable"
+          docker exec -i crunchco-sco iris session IRIS -U %SYS <<'EOF' | tee /tmp/ipm-enable.log
+          zpm "enable -globally"
           write "IPM-ENABLE-DONE",!
           halt
           EOF
