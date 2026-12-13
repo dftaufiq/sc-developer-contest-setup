@@ -27,18 +27,10 @@ EXPECTED = {
 
 OBJECTSCRIPT = r"""
 set stmt=##class(%SQL.Statement).%New()
-set sc=stmt.%Prepare("SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA='SC_Data' ORDER BY TABLE_NAME")
+set sc=stmt.%Prepare("SELECT 'Location' AS T, COUNT(*) AS C FROM SC_Data.Location UNION ALL SELECT 'Carrier' AS T, COUNT(*) AS C FROM SC_Data.Carrier UNION ALL SELECT 'Supplier' AS T, COUNT(*) AS C FROM SC_Data.Supplier UNION ALL SELECT 'Customer' AS T, COUNT(*) AS C FROM SC_Data.Customer UNION ALL SELECT 'Product' AS T, COUNT(*) AS C FROM SC_Data.Product UNION ALL SELECT 'BOM' AS T, COUNT(*) AS C FROM SC_Data.BOM UNION ALL SELECT 'ProductInventory' AS T, COUNT(*) AS C FROM SC_Data.ProductInventory UNION ALL SELECT 'InventoryThreshold' AS T, COUNT(*) AS C FROM SC_Data.InventoryThreshold UNION ALL SELECT 'DemandPlan' AS T, COUNT(*) AS C FROM SC_Data.DemandPlan UNION ALL SELECT 'PurchaseOrder' AS T, COUNT(*) AS C FROM SC_Data.PurchaseOrder UNION ALL SELECT 'PurchaseOrderLine' AS T, COUNT(*) AS C FROM SC_Data.PurchaseOrderLine UNION ALL SELECT 'SupplyShipment' AS T, COUNT(*) AS C FROM SC_Data.SupplyShipment UNION ALL SELECT 'SupplyShipmentLine' AS T, COUNT(*) AS C FROM SC_Data.SupplyShipmentLine UNION ALL SELECT 'SalesOrder' AS T, COUNT(*) AS C FROM SC_Data.SalesOrder UNION ALL SELECT 'SalesOrderLine' AS T, COUNT(*) AS C FROM SC_Data.SalesOrderLine UNION ALL SELECT 'SalesShipment' AS T, COUNT(*) AS C FROM SC_Data.SalesShipment UNION ALL SELECT 'SalesShipmentLine' AS T, COUNT(*) AS C FROM SC_Data.SalesShipmentLine")
+if 'sc { write "PREPARE-ERROR ",sc,! }
 set rs=stmt.%Execute()
-while rs.%Next() { write "TABLE ",rs.%Get("TABLE_NAME"),! }
-kill stmt,rs
-for t="Location","Carrier","Supplier","Customer","Product","BOM","ProductInventory","InventoryThreshold","DemandPlan","PurchaseOrder","PurchaseOrderLine","SupplyShipment","SupplyShipmentLine","SalesOrder","SalesOrderLine","SalesShipment","SalesShipmentLine" {
-  set stmt=##class(%SQL.Statement).%New()
-  set sc=stmt.%Prepare("SELECT COUNT(*) AS C FROM SC_Data."_t)
-  if 'sc { write "COUNT ",t," PREPARE-ERROR ",sc,! continue }
-  set rs=stmt.%Execute()
-  if rs.%Next() { write "COUNT ",t," ",rs.%Get("C"),! } else { write "COUNT ",t," NO-ROW",! }
-  kill stmt,rs
-}
+while rs.%Next() { write "COUNT ",rs.%Get("T")," ",rs.%Get("C"),! }
 halt
 """
 
