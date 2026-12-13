@@ -1,0 +1,28 @@
+name: Wiring CrunchCo (dashboard + %CSP.REST + Embedded Python)
+# Setup penuh dari nol: SCO + auth fix + load 17 CSV + verifikasi SQL
+# + wiring CrunchCo.REST/Embedded Python + probe SC_Data.Issue.
+on:
+  workflow_dispatch:
+jobs:
+  wiring:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup SCO + load dataset + wiring REST
+        run: bash crunchco/setup-crunchco.sh
+      - name: Probe SC_Data.Issue (issue management target)
+        if: always()
+        run: python3 crunchco/probe_issue.py || true
+      - name: Upload load report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: load-report
+          path: crunchco/load-report.json
+          if-no-files-found: warn
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          docker ps -a --format 'table {{.Names}}\t{{.Status}}'
+          docker logs sco-ce-setup-sco-1 --tail=100 2>&1 || true
