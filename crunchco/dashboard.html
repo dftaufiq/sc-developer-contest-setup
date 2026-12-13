@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CrunchCo Warehouse Dashboard</title>
+<style>
+  :root{
+    --bg:#f4f6f8; --card:#ffffff; --ink:#17242e; --muted:#5b6b76;
+    --line:#e2e8ec; --red:#c0392b; --amber:#d9822b; --green:#1e8449;
+    --blue:#1a5f8a; --chip:#eef3f6;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+       background:var(--bg);color:var(--ink)}
+  header{background:linear-gradient(120deg,#123c57,#1a5f8a);color:#fff;
+         padding:22px 28px 18px}
+  header h1{margin:0;font-size:24px;font-weight:650}
+  header p{margin:4px 0 0;color:#cfe2ee;font-size:13.5px}
+  main{max-width:1180px;margin:0 auto;padding:20px 20px 34px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));
+         gap:14px;margin-bottom:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;
+        padding:16px 18px;box-shadow:0 1px 2px rgba(20,40,55,.05)}
+  .card .label{font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;
+               color:var(--muted);font-weight:650}
+  .card .value{font-size:34px;font-weight:700;margin:6px 0 2px;line-height:1.05}
+  .card .sub{font-size:13px;color:var(--muted)}
+  .value.red{color:var(--red)} .value.amber{color:var(--amber)}
+  .value.green{color:var(--green)} .value.blue{color:var(--blue)}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media(max-width:860px){.grid{grid-template-columns:1fr}}
+  section{background:var(--card);border:1px solid var(--line);border-radius:12px;
+          padding:16px 18px;box-shadow:0 1px 2px rgba(20,40,55,.05)}
+  section h2{margin:0 0 4px;font-size:16px}
+  section .hint{font-size:12.5px;color:var(--muted);margin:0 0 12px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th{text-align:left;color:var(--muted);font-size:11.5px;text-transform:uppercase;
+     letter-spacing:.05em;padding:6px 8px;border-bottom:1px solid var(--line)}
+  td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+  tr:last-child td{border-bottom:none}
+  .num{text-align:right;font-variant-numeric:tabular-nums}
+  th.num{text-align:right}
+  .bar{height:8px;background:var(--chip);border-radius:4px;min-width:90px}
+  .bar i{display:block;height:100%;border-radius:4px}
+  .pill{display:inline-block;padding:1px 8px;border-radius:99px;font-size:11.5px;
+        font-weight:650}
+  .pill.red{background:#fbeae8;color:var(--red)}
+  .pill.amber{background:#fdf0e2;color:var(--amber)}
+  .pill.green{background:#e6f4ec;color:var(--green)}
+  .bucket{display:grid;grid-template-columns:96px 1fr 150px;gap:10px;
+          align-items:center;margin:8px 0;font-size:13px}
+  .bucket .bar{height:14px}
+  .ok{display:flex;gap:10px;align-items:flex-start;background:#e6f4ec;
+      border:1px solid #bfe3cf;border-radius:10px;padding:12px 14px;font-size:13.5px}
+  .alert{display:flex;gap:10px;align-items:flex-start;background:#fdf0e2;
+      border:1px solid #f3d3ae;border-radius:10px;padding:12px 14px;
+      font-size:13.5px;margin-bottom:8px}
+  .alert.critical{background:#fbeae8;border-color:#f0c4bf}
+  footer{max-width:1180px;margin:0 auto;padding:0 20px 26px;color:var(--muted);
+         font-size:12.5px}
+  .err{background:#fbeae8;border:1px solid #f0c4bf;border-radius:10px;
+       padding:14px 16px;font-size:14px}
+</style>
+</head>
+<body>
+<header>
+  <h1>CrunchCo Warehouse Dashboard</h1>
+  <p>Sam's Monday-morning view &mdash; supplier reliability, expiry risk (FEFO)
+     and warehouse humidity, computed live from InterSystems Supply Chain
+     Orchestrator data. <span id="asof"></span></p>
+</header>
+<main id="app"><p>Loading&hellip;</p></main>
+<footer>
+  CrunchCo Supply Chain Tools &mdash; Embedded Python logic behind a
+  %CSP.REST dispatch class on InterSystems IRIS / SCO Community Edition.
+  Humidity thresholds: warning &gt;65% RH, critical &ge;75% RH.
+</footer>
+<script>
+"use strict";
+// Same file works standalone (api.py: /api/...) and on IRIS
+// (%CSP.REST web app: /crunchco/...).
+const IRIS = location.pathname.startsWith("/crunchco");
+const EP = IRIS
+  ? {summary:"/crunchco/fefo/summary", lots:"/crunchco/fefo/lots?within_days=30&limit=8",
+     kpi:"/crunchco/kpi/suppliers", humidity:"/crunchco/humidity/alerts"}
+  : {summary:"/api/fefo/summary", lots:"/api/fefo/lots?within_days=30&limit=8",
+     kpi:"/api/kpi/suppliers", humidity:"/api/humidity/alerts"};
+
+const fmt = n => n == null ? "–" : Number(n).toLocaleString("en-US");
+const esc = s => String(s ?? "").replace(/[&<>"']/g,
+  c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const dateOnly = s => s ? String(s).slice(0,10) : "–";
+
+function pctClass(p){ return p < 75 ? "red" : (p < 90 ? "amber" : "green"); }
+function barColor(p){ return p < 75 ? "#c0392b" : (p < 90 ? "#d9822b" : "#1e8449"); }
+
+async function getJSON(url){
+  const r = await fetch(url);
+  if(!r.ok) throw new Error(url + " -> HTTP " + r.status);
+  return r.json();
+}
+
+function cards(summary, kpi, humidity){
+  const worst = kpi.suppliers[0];
+  const openIssues = humidity.open_issues ?? (humidity.alerts||[]).length;
+  return `<div class="cards">
+    <div class="card"><div class="label">Stock at expiry risk &le;30 days</div>
+      <div class="value red">${summary.pct_quantity_at_risk_30d}%</div>
+      <div class="sub">${fmt(summary.quantity_at_risk_30d)} of
+        ${fmt(summary.total_quantity)} units in ${fmt(summary.total_lots)} lots</div></div>
+    <div class="card"><div class="label">Already expired</div>
+      <div class="value amber">${fmt(summary.expired_lots)} lots</div>
+      <div class="sub">${fmt(summary.buckets.expired?.quantity)} units past
+        expiration &mdash; quarantine before picking</div></div>
+    <div class="card"><div class="label">Least reliable supplier</div>
+      <div class="value ${pctClass(worst.on_time_pct)}">${worst.on_time_pct}%</div>
+      <div class="sub">${esc(worst.supplier_name || worst.supplier_id)} on-time
+        (${fmt(worst.late)} of ${fmt(worst.delivered)} deliveries late)</div></div>
+    <div class="card"><div class="label">Humidity issues open</div>
+      <div class="value ${openIssues ? "amber" : "green"}">${fmt(openIssues)}</div>
+      <div class="sub">${openIssues ? "see humidity panel below"
+        : "all checked warehouses within limits"}</div></div>
+  </div>`;
+}
+
+function buckets(summary){
+  const order = [["expired","Expired","#c0392b"],["0-30d","0–30 days","#d9822b"],
+                 ["31-90d","31–90 days","#d9b42b"],["91-180d","91–180 days","#7fb069"],
+                 [">180d",">180 days","#1e8449"]];
+  const max = Math.max(...order.map(([k]) => summary.buckets[k]?.quantity || 0), 1);
+  const rows = order.filter(([k]) => summary.buckets[k]).map(([k,label,color]) => {
+    const b = summary.buckets[k];
+    return `<div class="bucket"><span>${label}</span>
+      <span class="bar"><i style="width:${(100*b.quantity/max).toFixed(1)}%;
+        background:${color}"></i></span>
+      <span class="num">${fmt(b.quantity)} units · ${fmt(b.lots)} lots</span></div>`;
+  }).join("");
+  return `<section><h2>Expiry risk by bucket (FEFO)</h2>
+    <p class="hint">Nearest expiration first. Pick from the top buckets before
+    they become write-offs.</p>${rows}</section>`;
+}
+
+function lotsTable(lots){
+  const rows = lots.lots.map(l => `<tr>
+    <td>${esc(l.product_name || l.product_id)}</td>
+    <td class="num">${fmt(l.quantity)}</td>
+    <td>${dateOnly(l.expiration_date)}</td>
+    <td>${l.expired
+      ? `<span class="pill red">expired ${Math.abs(l.days_to_expiry)}d ago</span>`
+      : `<span class="pill amber">${l.days_to_expiry}d left</span>`}</td>
+  </tr>`).join("");
+  return `<section><h2>Pick these first &mdash; nearest expiry</h2>
+    <p class="hint">FEFO order across all locations, expiring within 30 days.</p>
+    <table><tr><th>Product</th><th class="num">Qty</th><th>Expires</th>
+    <th>Status</th></tr>${rows}</table></section>`;
+}
+
+function supplierTable(kpi){
+  const rows = kpi.suppliers.map(s => `<tr>
+    <td>${esc(s.supplier_name || s.supplier_id)}<br>
+        <span style="color:var(--muted);font-size:12px">${esc(s.supplier_id)}</span></td>
+    <td style="min-width:150px"><div class="bar"><i style="width:${s.on_time_pct}%;
+        background:${barColor(s.on_time_pct)}"></i></div></td>
+    <td class="num"><strong>${s.on_time_pct}%</strong></td>
+    <td class="num">${fmt(s.late)} / ${fmt(s.delivered)}</td>
+    <td class="num">${s.avg_late_days ?? "–"}d</td>
+    <td class="num">${fmt(s.in_transit_at_risk)} at risk</td>
+  </tr>`).join("");
+  return `<section><h2>Supplier on-time KPI</h2>
+    <p class="hint">Delivered on or before the requested date, worst first.
+    "At risk" = in transit with ETA after the requested date.</p>
+    <table><tr><th>Supplier</th><th></th><th class="num">On-time</th>
+    <th class="num">Late / delivered</th><th class="num">Avg late</th>
+    <th class="num">In transit</th></tr>${rows}</table></section>`;
+}
+
+function humidityPanel(h){
+  const alerts = h.alerts || [];
+  let body;
+  if(!alerts.length){
+    const checked = (h.locations_checked || []).join(", ") || "warehouse";
+    body = `<div class="ok"><div><strong>All clear.</strong>
+      ${esc(checked)} within humidity limits
+      (warning &gt;${h.thresholds?.warn_pct ?? 65}% RH,
+       critical &ge;${h.thresholds?.critical_pct ?? 75}% RH).
+      ${h.note ? esc(h.note) : ""}</div></div>`;
+  } else {
+    body = alerts.map(a => `<div class="alert ${a.severity === "critical" ? "critical" : ""}">
+      <div><strong>${esc(a.severity?.toUpperCase())}</strong> &mdash;
+      ${esc(a.summary || a.issue_id)}<br>
+      <span style="color:var(--muted)">${esc(a.recommended_action || "")}</span>
+      </div></div>`).join("");
+  }
+  return `<section><h2>Warehouse humidity alerts</h2>
+    <p class="hint">Readings evaluated against thresholds; breaches become
+    issue-management records with the at-risk inventory attached.</p>${body}</section>`;
+}
+
+(async () => {
+  const app = document.getElementById("app");
+  try{
+    const [summary, lots, kpi, humidity] = await Promise.all([
+      getJSON(EP.summary), getJSON(EP.lots),
+      getJSON(EP.kpi), getJSON(EP.humidity)]);
+    document.getElementById("asof").textContent =
+      "Data as of " + dateOnly(summary.as_of) + ".";
+    app.innerHTML = cards(summary, kpi, humidity)
+      + `<div class="grid">${buckets(summary)}${lotsTable(lots)}</div>`
+      + `<div class="grid" style="margin-top:14px">
+           ${supplierTable(kpi)}${humidityPanel(humidity)}</div>`;
+  }catch(e){
+    app.innerHTML = `<div class="err"><strong>Could not load dashboard data.</strong>
+      ${esc(e.message)}. Is the CrunchCo API running?</div>`;
+  }
+})();
+</script>
+</body>
+</html>
