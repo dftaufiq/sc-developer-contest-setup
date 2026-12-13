@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- IPM package for CrunchCo Supply Chain Tools.
+     Install into a running SCO/IRIS instance (namespace SC) with:
+       zpm "load /path/to/this/repo"
+     or, once published to the IPM registry / Open Exchange:
+       zpm "install crunchco-supply-chain-tools"
+     The package installs the CrunchCo.REST dispatch class and copies the
+     Embedded Python modules + dashboard into the IRIS python directory.
+     Dataset loading stays with crunchco/install.sh (Data API), because the
+     17 contest CSVs are loaded through SCO's own Data API, not IPM. -->
+<Module>
+  <Name>crunchco-supply-chain-tools</Name>
+  <Version>1.0.0</Version>
+  <Description>CrunchCo Supply Chain Tools for the InterSystems Holiday Rush Supply Chain contest: supplier on-time KPI, FEFO next-expiring-lot API, warehouse humidity alerts and a Monday-morning dashboard, implemented in Embedded Python behind a thin %CSP.REST dispatch on Supply Chain Orchestrator.</Description>
+  <Packaging>module</Packaging>
+  <SourcesRoot>crunchco/iris</SourcesRoot>
+  <Resource Name="CrunchCo.PKG"/>
+  <FileCopy Name="crunchco/iris/crunchco.py" Target="${mgrdir}python/crunchco.py"/>
+  <FileCopy Name="crunchco/iris/crunchco_iris.py" Target="${mgrdir}python/crunchco_iris.py"/>
+  <FileCopy Name="crunchco/dashboard.html" Target="${mgrdir}python/dashboard.html"/>
+  <Invoke Class="CrunchCo.REST" Method="InstallWebApp"/>
+</Module>
