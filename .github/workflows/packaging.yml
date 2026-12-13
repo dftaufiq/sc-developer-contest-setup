@@ -1,0 +1,33 @@
+name: packaging
+# Prove the reviewer path from a clean checkout: root docker-compose.yml
+# + ./crunchco/install.sh ends with a live dashboard, and the IPM package
+# loads into the running SCO instance.
+on:
+  workflow_dispatch:
+jobs:
+  clean-install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: One-command install (compose + dataset + wiring)
+        run: bash crunchco/install.sh
+      - name: Dashboard + endpoints answer
+        run: |
+          set -e
+          curl -sf http://localhost:52773/crunchco/health | head -c 300; echo
+          curl -sf "http://localhost:52773/crunchco/fefo/summary" | grep -o '63.46' | head -1
+          curl -sf http://localhost:52773/crunchco/kpi/suppliers | grep -o '59.6' | head -1
+          curl -sf http://localhost:52773/crunchco/ | grep -oi 'crunchco' | head -1
+          echo "DASHBOARD OK"
+      - name: IPM package load (module.xml)
+        run: |
+          set -e
+          docker cp . crunchco-sco:/tmp/crunchco-repo
+          docker exec -i crunchco-sco iris session IRIS -U SC <<'EOF'
+          zpm "load /tmp/crunchco-repo"
+          write "IPM-LOAD-DONE",!
+          halt
+          EOF
+          curl -sf http://localhost:52773/crunchco/health | head -c 300; echo
+          echo "IPM OK"
