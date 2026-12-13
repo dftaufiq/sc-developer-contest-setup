@@ -1,6 +1,5 @@
-name: Bulk Upload verifikasi (fase 15)
-# Fase 15: inspeksi baris BulkUploadDetails setelah gagal + varian minimal,
-# lalu bukti load alternatif via POST JSON Data API (carriers).
+name: Bulk Upload verifikasi (fase 16)
+# Fase 16: batch terakhir varian bulkupload.
 on:
   workflow_dispatch:
 jobs:
@@ -26,7 +25,7 @@ jobs:
           set sc=##class(Security.Users).Modify("SuperUser",.p) write "MODIFY SuperUser sc=",sc,!
           halt
           EOF
-      - name: Variants S + DB inspection + JSON load proof
+      - name: Bulkupload variants T
         run: |
           mkdir -p probe
           python3 - <<'PYEOF' | tee probe/verify-log.txt
@@ -58,51 +57,26 @@ jobs:
               out.append(f"--{boundary}--\r\n".encode())
               return b"".join(out), f"multipart/form-data; boundary={boundary}"
           def bp(items): return ("body", None, None, json.dumps(items).encode())
-          def fp(): return ("file", "carriers.csv", "text/csv", csv_bytes)
+          item = {"fileName":"carriers","fileType":"csv","targetObject":"Carrier","uploadType":"insert"}
           variants = [
-              ("S1 minimal fileName+fileType", [bp([{"fileName":"carriers","fileType":"csv"}]), fp()]),
-              ("S2 fileFormat csv", [bp([{"fileName":"carriers","fileFormat":"csv","targetObject":"Carrier","uploadType":"insert"}]), fp()]),
-              ("S3 type csvFile", [bp([{"fileName":"carriers","fileType":"csv","type":"csvFile","targetObject":"Carrier"}]), fp()]),
-              ("S4 fileAddr carriers.csv", [bp([{"fileName":"carriers","fileType":"csv","fileAddr":"carriers.csv","targetObject":"Carrier","uploadType":"insert"}]), fp()]),
+              ("T1 uploadType Insert caps", [bp([dict(item, uploadType="Insert")]), ("file","carriers.csv","text/csv",csv_bytes)]),
+              ("T2 objectType", [bp([dict(item, objectType="Carrier")]), ("file","carriers.csv","text/csv",csv_bytes)]),
+              ("T3 part name carriers", [bp([item]), ("carriers","carriers.csv","text/csv",csv_bytes)]),
+              ("T4 delimiter+hasHeaderRow bool", [bp([dict(item, delimiter=",", hasHeaderRow=True)]), ("file","carriers.csv","text/csv",csv_bytes)]),
+              ("T5 className SC.Data.Carrier", [bp([dict(item, className="SC.Data.Carrier")]), ("file","carriers.csv","text/csv",csv_bytes)]),
+              ("T6 tableName Carrier only", [bp([{"fileName":"carriers","fileType":"csv","tableName":"Carrier","uploadType":"insert"}]), ("file","carriers.csv","text/csv",csv_bytes)]),
           ]
+          accepted = None
           for label, parts in variants:
               body_b, ctype = multipart(parts)
               code, resp = req("POST", f"{BASE}/bulkupload", body_b, ctype)
               print(f"\n[{label}] -> {code} {resp[:500]}")
+              if 200 <= code < 300:
+                  accepted = label; break
               time.sleep(2)
-          PYEOF
-          docker exec -i sco-ce-setup-sco-1 iris session IRIS -U SC > probe/db-rows.txt 2>&1 <<'EOF' || true
-          set rs=##class(%SQL.Statement).%ExecDirect(,"SELECT TOP 5 uid, fileType, tableName, uploadType, mappingType, fileAddr, delimiter, hasHeaderRow FROM SC_Core_Data_Internal.BulkUploadDetails ORDER BY receivedTime DESC")
-          while rs.%Next() { write rs.uid," | ft=",rs.fileType," | tbl=",rs.tableName," | up=",rs.uploadType," | map=",rs.mappingType," | addr=",rs.fileAddr," | delim=",rs.delimiter," | hdr=",rs.hasHeaderRow,! }
-          write "---bulk---",!
-          set rs=##class(%SQL.Statement).%ExecDirect(,"SELECT TOP 5 uid, targetObject, uploadType, fileName, status, errorMessage FROM SC_Core_Data_Internal.BulkUpload ORDER BY receivedTime DESC")
-          while rs.%Next() { write rs.uid," | tgt=",rs.targetObject," | up=",rs.uploadType," | fn=",rs.fileName," | st=",rs.status," | err=",rs.errorMessage,! }
-          halt
-          EOF
-          cat probe/db-rows.txt
-          python3 - <<'PYEOF' | tee -a probe/verify-log.txt
-          import base64, json, urllib.request, urllib.error
-          BASE = "http://localhost:52773/api/SC/scdata/v1"
-          AUTH = "Basic " + base64.b64encode(b"SuperUser:SYS").decode()
-          def req(method, url, body=None, ctype=None):
-              r = urllib.request.Request(url, data=body, method=method)
-              r.add_header("Authorization", AUTH)
-              if ctype: r.add_header("Content-Type", ctype)
-              try:
-                  with urllib.request.urlopen(r, timeout=60) as resp:
-                      return resp.status, resp.read().decode("utf-8", "replace")
-              except urllib.error.HTTPError as e:
-                  return e.code, e.read().decode("utf-8", "replace")
-              except Exception as e:
-                  return 0, str(e)
-          print("\n=== JSON POST carriers (bukti load alternatif) ===")
-          for row in [{"uid":"CAR001","name":"UPS","type":"Common","status":"Active"},
-                      {"uid":"CAR002","name":"FedEx","type":"Common","status":"Active"},
-                      {"uid":"CAR003","name":"DHL","type":"Common","status":"Active"}]:
-              code, resp = req("POST", f"{BASE}/carriers", json.dumps(row).encode(), "application/json")
-              print(row["uid"], "->", code, resp[:300])
-          code, resp = req("GET", f"{BASE}/carriers?limit=10")
-          print("GET carriers ->", code, resp[:900])
+          open("probe/accepted-variant.txt","w").write(str(accepted))
+          code, body = req("GET", f"{BASE}/carriers?limit=10")
+          print(f"\nGET carriers -> {code} {body[:600]}")
           PYEOF
       - name: Upload probe artifact
         if: always()
