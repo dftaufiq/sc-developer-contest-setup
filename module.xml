@@ -8,6 +8,8 @@
      Embedded Python modules + dashboard into the IRIS python directory.
      Dataset loading stays with crunchco/install.sh (Data API), because the
      17 contest CSVs are loaded through SCO's own Data API, not IPM. -->
+<Export generator="IRIS" version="26">
+<Document name="crunchco-supply-chain-tools.ZPM">
 <Module>
   <Name>crunchco-supply-chain-tools</Name>
   <Version>1.0.0</Version>
@@ -20,3 +22,5 @@
   <FileCopy Name="crunchco/dashboard.html" Target="${mgrdir}python/dashboard.html"/>
   <Invoke Class="CrunchCo.REST" Method="InstallWebApp"/>
 </Module>
+</Document>
+</Export>
