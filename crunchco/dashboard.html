@@ -79,11 +79,11 @@
 <script>
 "use strict";
 // Same file works standalone (api.py: /api/...) and on IRIS
-// (%CSP.REST web app: /crunchco/...).
-const IRIS = location.pathname.startsWith("/crunchco");
-const EP = IRIS
-  ? {summary:"/crunchco/fefo/summary", lots:"/crunchco/fefo/lots?within_days=30&limit=8",
-     kpi:"/crunchco/kpi/suppliers", humidity:"/crunchco/humidity/alerts"}
+// (%CSP.REST web app under any */crunchco prefix).
+const m = location.pathname.match(/^(.*\/crunchco)(?:\/|$)/);
+const EP = m
+  ? {summary:m[1]+"/fefo/summary", lots:m[1]+"/fefo/lots?within_days=30&limit=8",
+     kpi:m[1]+"/kpi/suppliers", humidity:m[1]+"/humidity/alerts"}
   : {summary:"/api/fefo/summary", lots:"/api/fefo/lots?within_days=30&limit=8",
      kpi:"/api/kpi/suppliers", humidity:"/api/humidity/alerts"};
 
