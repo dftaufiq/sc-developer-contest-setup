@@ -1,0 +1,70 @@
+name: Bulk Upload probe (fase 1)
+# Verifikasi format Bulk Upload SCO (13 Des 2026, persetujuan Dias).
+# Fase 1: nyalakan SCO via setup.sh, lalu probe Data API:
+#  - daftar objek + atribut objek kunci (nama atribut SCO persis)
+#  - spec OpenAPI/Swagger yang melekat di instance (format bulkupload persis)
+#  - source Workbench hasil clone (bagaimana Workbench memanggil bulkupload)
+# Hasil probe di-upload sebagai artifact "probe".
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run setup.sh
+        run: ./setup.sh
+      - name: Wait for SCO portal
+        run: |
+          PORTAL_OK=0
+          for i in $(seq 1 40); do
+            if curl -sf --max-time 10 -o /dev/null "http://localhost:52773/csp/sys/%25CSP.Portal.Home.zen?\$NAMESPACE=SC"; then echo "portal UP after ${i}0s"; PORTAL_OK=1; break; fi
+            sleep 10
+          done
+          docker ps -a --format 'table {{.Names}}\t{{.Status}}'
+          if [ "$PORTAL_OK" != "1" ]; then echo "PORTAL FAIL"; docker logs sco-ce-setup-sco-1 --tail=100 2>&1 || true; exit 1; fi
+      - name: Probe Data API
+        run: |
+          mkdir -p probe
+          BASE="http://localhost:52773/api/SC/scdata/v1"
+          AUTH="superuser:SYS"
+          probe_get() {  # $1=name $2=url
+            code=$(curl -s --max-time 30 -u "$AUTH" -o "probe/$1.body" -w "%{http_code}" "$2" || echo "000")
+            echo "$1 -> HTTP $code ($(wc -c < "probe/$1.body") bytes) $2" | tee -a probe/summary.txt
+          }
+          probe_get objects-list "$BASE/objects"
+          for obj in Carrier Location Supplier Customer Product BillOfMaterial ProductInventory InventoryThreshold DemandPlan PurchaseOrder PurchaseOrderLine SupplyShipment SupplyShipmentLine SalesOrder SalesOrderLine SalesShipment SalesShipmentLine; do
+            probe_get "object-$obj" "$BASE/objects/$obj"
+          done
+          # Kandidat spec OpenAPI/Swagger
+          probe_get spec-underscore "$BASE/_spec"
+          probe_get spec-openapi "$BASE/openapi.json"
+          probe_get spec-swagger "$BASE/swagger.json"
+          probe_get spec-root "http://localhost:52773/api/SC/scdata/v1"
+          # Daftar job bulk upload yang sudah ada (harusnya kosong)
+          probe_get bulkupload-jobs "$BASE/bulkupload/details/uploadIds"
+          # Contoh data yang sudah ada di instance (cek data contoh bawaan)
+          probe_get carriers-sample "$BASE/carriers?limit=2"
+          probe_get suppliers-sample "$BASE/suppliers?limit=2"
+          echo "=== summary ==="; cat probe/summary.txt
+      - name: Grep Workbench source for bulkupload usage
+        run: |
+          mkdir -p probe
+          grep -rni "bulkupload" sco-workbench --include='*.ts' --include='*.tsx' --include='*.js' --include='*.md' -l 2>/dev/null | head -30 > probe/workbench-bulkupload-files.txt || true
+          cat probe/workbench-bulkupload-files.txt
+          # Snippet konteks di sekitar pemanggilan bulkupload (dibatasi)
+          grep -rni "bulkupload" sco-workbench --include='*.ts' --include='*.tsx' --include='*.js' -A 6 -B 6 2>/dev/null | head -400 > probe/workbench-bulkupload-snippets.txt || true
+          wc -l probe/workbench-bulkupload-snippets.txt
+      - name: Upload probe artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: probe
+          path: probe/
+          if-no-files-found: warn
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          docker ps -a --format 'table {{.Names}}\t{{.Status}}'
+          docker logs sco-ce-setup-sco-1 --tail=100 2>&1 || true
