@@ -333,7 +333,14 @@ def verify_count(client, path):
     total = len(page)
     step = 1
     while True:
-        value = step + 1 if name == "page" else step * 100
+        if name == "page":
+            value = step + 1
+        elif name == "pageIndex":
+            value = step
+        elif name == "pageNumber":
+            value = step + 1
+        else:
+            value = step * 100
         _, body_n = client.request(
             "GET", f"/{path}?limit=100&{name}={value}")
         page_n = extract_list(body_n)
