@@ -1,7 +1,6 @@
-name: Bulk Upload verifikasi (fase 2)
-# Fase 2: auth fix (ChangePassword=1 -> 401), ambil atribut objek dari
-# scmodel/v1, lalu uji format POST bulkupload dengan carriers.csv (3 baris)
-# beberapa varian sampai ada yang diterima; poll status job; cek count.
+name: Bulk Upload verifikasi (fase 3)
+# Fase 3: endpoint menuntut part multipart bernama "body".
+# Uji varian body=JSON metadata + file, body=file, dll dengan carriers.csv.
 on:
   workflow_dispatch:
 jobs:
@@ -27,11 +26,11 @@ jobs:
           set sc=##class(Security.Users).Modify("SuperUser",.p) write "MODIFY SuperUser sc=",sc,!
           halt
           EOF
-      - name: Probe scmodel + bulkupload variants
+      - name: Bulkupload body variants
         run: |
           mkdir -p probe
           python3 - <<'PYEOF' | tee probe/verify-log.txt
-          import base64, json, time, urllib.request, urllib.error, uuid, os
+          import base64, json, time, urllib.request, urllib.error, uuid
 
           BASE = "http://localhost:52773/api/SC/scdata/v1"
           MODEL = "http://localhost:52773/api/SC/scmodel/v1"
@@ -49,73 +48,64 @@ jobs:
               except Exception as e:
                   return 0, str(e)
 
-          def save(name, text):
-              with open(f"probe/{name}", "w") as f: f.write(text)
+          code, body = req("GET", f"{MODEL}/objects/BOM")
+          print(f"GET scmodel/objects/BOM -> {code} ({len(body)} bytes)")
+          open("probe/scmodel-BOM.json","w").write(body)
 
-          # --- scmodel: daftar objek + atribut 17 objek dataset ---
-          for name, url in [("scmodel-objects.json", f"{MODEL}/objects")]:
-              code, body = req("GET", url)
-              print(f"GET {url} -> {code} ({len(body)} bytes)")
-              save(name, body)
-          objs = ["Carrier","Location","Supplier","Customer","Product","BillOfMaterial",
-                  "ProductInventory","InventoryThreshold","DemandPlan","PurchaseOrder",
-                  "PurchaseOrderLine","SupplyShipment","SupplyShipmentLine","SalesOrder",
-                  "SalesOrderLine","SalesShipment","SalesShipmentLine"]
-          for o in objs:
-              code, body = req("GET", f"{MODEL}/objects/{o}")
-              print(f"GET scmodel/objects/{o} -> {code} ({len(body)} bytes)")
-              save(f"scmodel-{o}.json", body)
-
-          # --- bulkupload: varian format dengan carriers.csv ---
           csv_bytes = open("dataset/carriers.csv","rb").read()
-          print("carriers.csv bytes:", len(csv_bytes))
-          print(csv_bytes.decode()[:300])
 
-          def multipart(fields, file_field=None, filename="carriers.csv", file_bytes=None):
+          def multipart(parts):
+              # parts: list of (name, filename_or_None, content_type_or_None, bytes)
               boundary = "----py" + uuid.uuid4().hex
-              parts = []
-              for k, v in fields.items():
-                  parts.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode())
-              if file_field:
-                  parts.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{file_field}\"; filename=\"{filename}\"\r\nContent-Type: text/csv\r\n\r\n".encode() + file_bytes + b"\r\n")
-              parts.append(f"--{boundary}--\r\n".encode())
-              return b"".join(parts), f"multipart/form-data; boundary={boundary}"
+              out = []
+              for name, filename, ctype, data in parts:
+                  head = f"--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\""
+                  if filename: head += f"; filename=\"{filename}\""
+                  head += "\r\n"
+                  if ctype: head += f"Content-Type: {ctype}\r\n"
+                  head += "\r\n"
+                  out.append(head.encode() + data + b"\r\n")
+              out.append(f"--{boundary}--\r\n".encode())
+              return b"".join(out), f"multipart/form-data; boundary={boundary}"
 
-          variants = []
-          b, c = multipart({"objectName":"Carrier"}, "file", file_bytes=csv_bytes); variants.append(("A multipart file+objectName", b, c, f"{BASE}/bulkupload"))
-          b, c = multipart({"entity":"Carrier"}, "file", file_bytes=csv_bytes); variants.append(("B multipart file+entity", b, c, f"{BASE}/bulkupload"))
-          b, c = multipart({"object":"Carrier"}, "upload", file_bytes=csv_bytes); variants.append(("C multipart upload+object", b, c, f"{BASE}/bulkupload"))
-          b, c = multipart({"metadata": json.dumps({"objectName":"Carrier"})}, "file", file_bytes=csv_bytes); variants.append(("D multipart file+metadata-json", b, c, f"{BASE}/bulkupload"))
-          variants.append(("E raw csv + ?objectName", csv_bytes, "text/csv", f"{BASE}/bulkupload?objectName=Carrier"))
-          variants.append(("F json objectName+csv text", json.dumps({"objectName":"Carrier","fileName":"carriers.csv","content":csv_bytes.decode()}).encode(), "application/json", f"{BASE}/bulkupload"))
-          b, c = multipart({}, "file", file_bytes=csv_bytes); variants.append(("G multipart file only", b, c, f"{BASE}/bulkupload"))
-
+          meta = json.dumps({"objectName":"Carrier"}).encode()
+          meta_map = json.dumps({"objectName":"Carrier","mapping":{"ID":"uid","Name":"name","Type":"type","Status":"status"}}).encode()
+          variants = [
+              ("H1 body=json text + file", [("body",None,None,meta),("file","carriers.csv","text/csv",csv_bytes)]),
+              ("H2 body=json part-ctype + file", [("body",None,"application/json",meta),("file","carriers.csv","text/csv",csv_bytes)]),
+              ("H3 body=file + objectName field", [("objectName",None,None,b"Carrier"),("body","carriers.csv","text/csv",csv_bytes)]),
+              ("H4 body=json + content file", [("body",None,"application/json",meta),("content","carriers.csv","text/csv",csv_bytes)]),
+              ("H5 body=json+mapping + file", [("body",None,"application/json",meta_map),("file","carriers.csv","text/csv",csv_bytes)]),
+              ("H6 body=json only (no file)", [("body",None,"application/json",meta)]),
+          ]
           accepted = None
-          for label, body, ctype, url in variants:
-              code, resp = req("POST", url, body, ctype)
-              print(f"\n[{label}] POST {url} -> {code}")
-              print(resp[:800])
+          for label, parts in variants:
+              body_b, ctype = multipart(parts)
+              code, resp = req("POST", f"{BASE}/bulkupload", body_b, ctype)
+              print(f"\n[{label}] -> {code}")
+              print(resp[:900])
               if 200 <= code < 300:
-                  accepted = (label, resp)
+                  accepted = label
                   break
-          save("accepted-variant.txt", str(accepted))
+          open("probe/accepted-variant.txt","w").write(str(accepted))
 
           code, body = req("GET", f"{BASE}/bulkupload/details/uploadIds")
           print(f"\nGET uploadIds -> {code} {body[:500]}")
-          try:
-              uids = json.loads(body).get("uids", [])
-          except Exception:
-              uids = []
+          try: uids = json.loads(body).get("uids", [])
+          except Exception: uids = []
           for uid in uids:
-              for i in range(12):
+              for i in range(15):
                   code, body = req("GET", f"{BASE}/bulkupload/{uid}")
-                  print(f"GET bulkupload/{uid} try{i} -> {code} {body[:600]}")
-                  if any(s in body.lower() for s in ["complete","failed","error","success","done"]):
+                  print(f"GET bulkupload/{uid} try{i} -> {code} {body[:700]}")
+                  low = body.lower()
+                  if any(s in low for s in ["complete","failed","success","done"]) and "progress" not in low:
                       break
-                  time.sleep(5)
+                  time.sleep(4)
+              code, body = req("POST", f"{BASE}/bulkupload/error", json.dumps({"uploadId":uid}).encode(), "application/json")
+              print(f"POST bulkupload/error {uid} -> {code} {body[:700]}")
           code, body = req("GET", f"{BASE}/carriers?limit=10")
-          print(f"\nGET carriers -> {code} {body[:1000]}")
-          save("carriers-after.json", body)
+          print(f"\nGET carriers -> {code} {body[:1200]}")
+          open("probe/carriers-after.json","w").write(body)
           PYEOF
       - name: Upload probe artifact
         if: always()
