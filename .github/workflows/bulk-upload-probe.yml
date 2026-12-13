@@ -1,11 +1,11 @@
-name: Bulk Upload probe (fase 1c)
-# Fase 1c: SuperUser/SYS dari .env Workbench ditolak 401 oleh Data API.
-# Periksa user di dalam container via iris session, reset password +
-# matikan ChangePassword, lalu probe ulang Data API lengkap.
+name: Bulk Upload verifikasi (fase 2)
+# Fase 2: auth fix (ChangePassword=1 -> 401), ambil atribut objek dari
+# scmodel/v1, lalu uji format POST bulkupload dengan carriers.csv (3 baris)
+# beberapa varian sampai ada yang diterima; poll status job; cek count.
 on:
   workflow_dispatch:
 jobs:
-  probe:
+  verify:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -19,50 +19,104 @@ jobs:
             if curl -sf --max-time 10 -o /dev/null "http://localhost:52773/csp/sys/%25CSP.Portal.Home.zen?\$NAMESPACE=SC"; then echo "portal UP after ${i}0s"; PORTAL_OK=1; break; fi
             sleep 10
           done
-          docker ps -a --format 'table {{.Names}}\t{{.Status}}'
           if [ "$PORTAL_OK" != "1" ]; then echo "PORTAL FAIL"; docker logs sco-ce-setup-sco-1 --tail=100 2>&1 || true; exit 1; fi
-      - name: Inspect and fix SuperUser account inside container
+      - name: Fix SuperUser ChangePassword
         run: |
-          mkdir -p probe
-          docker exec -i sco-ce-setup-sco-1 iris session IRIS -U %SYS > probe/iris-user-fix.txt 2>&1 <<'EOF' || true
-          set sc=##class(Security.Users).Get("SuperUser",.p) write "GET SuperUser sc=",sc," enabled=",$get(p("Enabled"))," changepw=",$get(p("ChangePassword"))," roles=",$get(p("Roles")),!
-          set sc=##class(Security.Users).Get("_SYSTEM",.q) write "GET _SYSTEM sc=",sc," enabled=",$get(q("Enabled"))," changepw=",$get(q("ChangePassword")),!
+          docker exec -i sco-ce-setup-sco-1 iris session IRIS -U %SYS <<'EOF' || true
           kill p set p("Password")="SYS" set p("ChangePassword")=0 set p("PasswordNeverExpires")=1 set p("Enabled")=1
           set sc=##class(Security.Users).Modify("SuperUser",.p) write "MODIFY SuperUser sc=",sc,!
-          kill p set p("Password")="SYS" set p("ChangePassword")=0 set p("PasswordNeverExpires")=1 set p("Enabled")=1
-          set sc=##class(Security.Users).Modify("_SYSTEM",.p) write "MODIFY _SYSTEM sc=",sc,!
           halt
           EOF
-          cat probe/iris-user-fix.txt
-      - name: Probe Data API after fix
+      - name: Probe scmodel + bulkupload variants
         run: |
           mkdir -p probe
-          BASE="http://localhost:52773/api/SC/scdata/v1"
-          for cred in "SuperUser:SYS" "_SYSTEM:SYS"; do
-            code=$(curl -s --max-time 30 -u "$cred" -o /dev/null -w "%{http_code}" "$BASE/backend-version" || echo 000)
-            echo "backend-version as ${cred%%:*} -> HTTP $code" | tee -a probe/summary.txt
-          done
-          AUTH="SuperUser:SYS"
-          probe_get() {
-            code=$(curl -s --max-time 30 -u "$AUTH" -o "probe/$1.body" -w "%{http_code}" "$2" || echo "000")
-            echo "$1 -> HTTP $code ($(wc -c < "probe/$1.body") bytes) $2" | tee -a probe/summary.txt
-          }
-          probe_get backend-version "$BASE/backend-version"
-          probe_get objects-list "$BASE/objects"
-          for obj in Carrier Location Supplier Customer Product BillOfMaterial ProductInventory InventoryThreshold DemandPlan PurchaseOrder PurchaseOrderLine SupplyShipment SupplyShipmentLine SalesOrder SalesOrderLine SalesShipment SalesShipmentLine; do
-            probe_get "object-$obj" "$BASE/objects/$obj"
-          done
-          probe_get spec-underscore "$BASE/_spec"
-          probe_get spec-openapi "$BASE/openapi.json"
-          probe_get spec-swagger "$BASE/swagger.json"
-          probe_get carriers-sample "$BASE/carriers?limit=2"
-          probe_get suppliers-sample "$BASE/suppliers?limit=2"
-          probe_get bulkupload-jobs-get "$BASE/bulkupload/details/uploadIds"
-          code=$(curl -s --max-time 30 -u "$AUTH" -X POST -H 'Content-Type: application/json' -d '{}' -o probe/bulkupload-jobs-post.body -w "%{http_code}" "$BASE/bulkupload/details/uploadIds" || echo 000)
-          echo "bulkupload-jobs-post -> HTTP $code ($(wc -c < probe/bulkupload-jobs-post.body) bytes)" | tee -a probe/summary.txt
-          echo "=== summary ==="; cat probe/summary.txt
-          echo "=== backend-version ==="; head -c 300 probe/backend-version.body; echo
-          echo "=== carriers ==="; head -c 600 probe/carriers-sample.body; echo
+          python3 - <<'PYEOF' | tee probe/verify-log.txt
+          import base64, json, time, urllib.request, urllib.error, uuid, os
+
+          BASE = "http://localhost:52773/api/SC/scdata/v1"
+          MODEL = "http://localhost:52773/api/SC/scmodel/v1"
+          AUTH = "Basic " + base64.b64encode(b"SuperUser:SYS").decode()
+
+          def req(method, url, body=None, ctype=None):
+              r = urllib.request.Request(url, data=body, method=method)
+              r.add_header("Authorization", AUTH)
+              if ctype: r.add_header("Content-Type", ctype)
+              try:
+                  with urllib.request.urlopen(r, timeout=60) as resp:
+                      return resp.status, resp.read().decode("utf-8", "replace")
+              except urllib.error.HTTPError as e:
+                  return e.code, e.read().decode("utf-8", "replace")
+              except Exception as e:
+                  return 0, str(e)
+
+          def save(name, text):
+              with open(f"probe/{name}", "w") as f: f.write(text)
+
+          # --- scmodel: daftar objek + atribut 17 objek dataset ---
+          for name, url in [("scmodel-objects.json", f"{MODEL}/objects")]:
+              code, body = req("GET", url)
+              print(f"GET {url} -> {code} ({len(body)} bytes)")
+              save(name, body)
+          objs = ["Carrier","Location","Supplier","Customer","Product","BillOfMaterial",
+                  "ProductInventory","InventoryThreshold","DemandPlan","PurchaseOrder",
+                  "PurchaseOrderLine","SupplyShipment","SupplyShipmentLine","SalesOrder",
+                  "SalesOrderLine","SalesShipment","SalesShipmentLine"]
+          for o in objs:
+              code, body = req("GET", f"{MODEL}/objects/{o}")
+              print(f"GET scmodel/objects/{o} -> {code} ({len(body)} bytes)")
+              save(f"scmodel-{o}.json", body)
+
+          # --- bulkupload: varian format dengan carriers.csv ---
+          csv_bytes = open("dataset/carriers.csv","rb").read()
+          print("carriers.csv bytes:", len(csv_bytes))
+          print(csv_bytes.decode()[:300])
+
+          def multipart(fields, file_field=None, filename="carriers.csv", file_bytes=None):
+              boundary = "----py" + uuid.uuid4().hex
+              parts = []
+              for k, v in fields.items():
+                  parts.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode())
+              if file_field:
+                  parts.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{file_field}\"; filename=\"{filename}\"\r\nContent-Type: text/csv\r\n\r\n".encode() + file_bytes + b"\r\n")
+              parts.append(f"--{boundary}--\r\n".encode())
+              return b"".join(parts), f"multipart/form-data; boundary={boundary}"
+
+          variants = []
+          b, c = multipart({"objectName":"Carrier"}, "file", file_bytes=csv_bytes); variants.append(("A multipart file+objectName", b, c, f"{BASE}/bulkupload"))
+          b, c = multipart({"entity":"Carrier"}, "file", file_bytes=csv_bytes); variants.append(("B multipart file+entity", b, c, f"{BASE}/bulkupload"))
+          b, c = multipart({"object":"Carrier"}, "upload", file_bytes=csv_bytes); variants.append(("C multipart upload+object", b, c, f"{BASE}/bulkupload"))
+          b, c = multipart({"metadata": json.dumps({"objectName":"Carrier"})}, "file", file_bytes=csv_bytes); variants.append(("D multipart file+metadata-json", b, c, f"{BASE}/bulkupload"))
+          variants.append(("E raw csv + ?objectName", csv_bytes, "text/csv", f"{BASE}/bulkupload?objectName=Carrier"))
+          variants.append(("F json objectName+csv text", json.dumps({"objectName":"Carrier","fileName":"carriers.csv","content":csv_bytes.decode()}).encode(), "application/json", f"{BASE}/bulkupload"))
+          b, c = multipart({}, "file", file_bytes=csv_bytes); variants.append(("G multipart file only", b, c, f"{BASE}/bulkupload"))
+
+          accepted = None
+          for label, body, ctype, url in variants:
+              code, resp = req("POST", url, body, ctype)
+              print(f"\n[{label}] POST {url} -> {code}")
+              print(resp[:800])
+              if 200 <= code < 300:
+                  accepted = (label, resp)
+                  break
+          save("accepted-variant.txt", str(accepted))
+
+          code, body = req("GET", f"{BASE}/bulkupload/details/uploadIds")
+          print(f"\nGET uploadIds -> {code} {body[:500]}")
+          try:
+              uids = json.loads(body).get("uids", [])
+          except Exception:
+              uids = []
+          for uid in uids:
+              for i in range(12):
+                  code, body = req("GET", f"{BASE}/bulkupload/{uid}")
+                  print(f"GET bulkupload/{uid} try{i} -> {code} {body[:600]}")
+                  if any(s in body.lower() for s in ["complete","failed","error","success","done"]):
+                      break
+                  time.sleep(5)
+          code, body = req("GET", f"{BASE}/carriers?limit=10")
+          print(f"\nGET carriers -> {code} {body[:1000]}")
+          save("carriers-after.json", body)
+          PYEOF
       - name: Upload probe artifact
         if: always()
         uses: actions/upload-artifact@v4
