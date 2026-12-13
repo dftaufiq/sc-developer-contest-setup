@@ -37,3 +37,6 @@ echo "Loading dataset (17 CSVs) via Data API..."
 python3 crunchco/load_dataset_api.py \
   --dataset-dir dataset \
   --report crunchco/load-report.json
+
+echo "Verifying row counts via SQL..."
+python3 crunchco/verify_counts.py
