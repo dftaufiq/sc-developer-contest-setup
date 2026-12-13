@@ -25,33 +25,49 @@ EOF
 
 docker exec -i "$CONTAINER" iris session IRIS -U %SYS <<'EOF'
 kill props
-set props("Name")="/crunchco"
 set props("NameSpace")="SC"
 set props("DispatchClass")="CrunchCo.REST"
 set props("AutheEnabled")=64
 set props("Enabled")=1
+set props("MatchRoles")=":%All"
 set props("Description")="CrunchCo Supply Chain Tools (Embedded Python + %CSP.REST)"
-if ##class(Security.Applications).Exists("/crunchco") {
-  set sc=##class(Security.Applications).Modify("/crunchco",.props)
-} else {
-  set sc=##class(Security.Applications).Create("/crunchco",.props)
-}
+set props("Name")="/crunchco"
+if ##class(Security.Applications).Exists("/crunchco") set sc=##class(Security.Applications).Modify("/crunchco",.props)
+if '##class(Security.Applications).Exists("/crunchco") set sc=##class(Security.Applications).Create("/crunchco",.props)
 write "WEBAPP /crunchco sc=",sc,!
+set props("Name")="/csp/crunchco"
+if ##class(Security.Applications).Exists("/csp/crunchco") set sc=##class(Security.Applications).Modify("/csp/crunchco",.props)
+if '##class(Security.Applications).Exists("/csp/crunchco") set sc=##class(Security.Applications).Create("/csp/crunchco",.props)
+write "WEBAPP /csp/crunchco sc=",sc,!
 halt
 EOF
 
 echo "Proving HTTP endpoints on the live instance..."
+# The SCO Web Gateway may only route some prefixes; find a working base.
+APPBASE=""
+for candidate in /crunchco /csp/crunchco; do
+  code="$(curl -s --max-time 30 -o /tmp/health.json -w '%{http_code}' "$BASE$candidate/health" || echo 000)"
+  echo "probe $candidate/health -> HTTP $code $(head -c 200 /tmp/health.json)"
+  if [ "$code" = "200" ]; then APPBASE="$candidate"; break; fi
+done
+if [ -z "$APPBASE" ]; then
+  echo "No working web-app base; gateway response headers:"
+  curl -s -i --max-time 30 "$BASE/crunchco/health" | head -20
+  echo "WIRING INCOMPLETE"
+  exit 1
+fi
+echo "Working base: $APPBASE"
 fail=0
 for route in health fefo/summary "fefo/lots?within_days=30&limit=3" \
              kpi/suppliers humidity/alerts "humidity/alerts?rh=82"; do
-  echo "--- GET $BASE/crunchco/$route"
-  body="$(curl -s --max-time 30 -w $'\nHTTP %{http_code}' "$BASE/crunchco/$route")" || body="CURL-FAIL"
+  echo "--- GET $BASE$APPBASE/$route"
+  body="$(curl -s --max-time 30 -w $'\nHTTP %{http_code}' "$BASE$APPBASE/$route")" || body="CURL-FAIL"
   echo "$body" | head -c 900; echo
   case "$body" in *"HTTP 200"*) ;; *) fail=1;; esac
   case "$body" in *'"error"'*) fail=1;; esac
 done
-echo "--- GET $BASE/crunchco/ (dashboard)"
-curl -s --max-time 30 "$BASE/crunchco/" | head -c 300; echo
+echo "--- GET $BASE$APPBASE/ (dashboard)"
+curl -s --max-time 30 "$BASE$APPBASE/" | head -c 300; echo
 if [ "$fail" != "0" ]; then
   echo "WIRING INCOMPLETE"
   exit 1
