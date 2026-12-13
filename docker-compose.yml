@@ -1,0 +1,37 @@
+# CrunchCo Supply Chain Tools — self-contained SCO stack.
+# Adapted from the official example
+# (intersystems-community/sco-community-setup-example, MIT) so reviewers
+# need no extra clones: SCO Community Edition + IRIS Web Gateway.
+# Then run ./crunchco/install.sh to load the dataset and wire the app.
+name: crunchco
+services:
+  sco:
+    image: containers.intersystems.com/intersystems/supplychainorchestrator-community:2026.1-1.7.3
+    container_name: crunchco-sco
+    hostname: "sco"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "1972:1972"
+    volumes:
+      - ./external:/external
+    environment:
+      - ISC_DATA_DIRECTORY=/external/dur
+
+  webgateway:
+    image: containers.intersystems.com/intersystems/webgateway:2026.1
+    init: true
+    container_name: crunchco-webgateway
+    hostname: webgateway
+    ports:
+      - "52773:80"
+    environment:
+      - ISC_DATA_DIRECTORY=/webgateway-shared/durable
+      - ISC_CSP_CONF_FILE=/webgateway-shared/CSP.conf
+      - ISC_CSP_INI_FILE=/webgateway-shared/CSP.ini
+    volumes:
+      - type: bind
+        source: ./webgateway
+        target: /webgateway-shared
+    depends_on:
+      - sco
