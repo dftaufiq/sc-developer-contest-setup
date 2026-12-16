@@ -182,15 +182,15 @@ Browser ──► Web Gateway :52773 ──► /crunchco  (%CSP.REST, CrunchCo.R
 | Find a Bug in Supply Chain Orchestrator | 3 | Two reproducible Data API bugs reported: [latitude/longitude and lineNumber are string-typed, numeric JSON rejected with 400 #9406](https://github.com/intersystems-community/sco-bug-reports/issues/81) and [foreign-key enforcement is inconsistent, 500 #5829 vs dangling references accepted](https://github.com/intersystems-community/sco-bug-reports/issues/82) |
 | Video | 3 | [Demo video on YouTube](https://www.youtube.com/watch?v=vAa0ddCMvQ4) — dashboard walkthrough: supplier KPI, FEFO pick-first lots, humidity alert flow |
 | First Article on Developer Community | 2 | [CrunchCo Supply Chain Tools: FEFO, Supplier KPIs and Humidity Alerts on InterSystems Supply Chain Orchestrator](https://community.intersystems.com/post/crunchco-supply-chain-tools-fefo-supplier-kpis-and-humidity-alerts-intersystems-supply-chain) (published, on moderation) |
+| Complete the Survey | 1 | Contest survey submitted via the official Microsoft Forms link on 16 Dec 2026, with the registered Open Exchange email and project link included |
 
-**Claimed total: 13 points.**
+**Claimed total: 14 points.**
 
 Planned before the deadline, not yet claimed: IPM Package Deployment (2)
 — `module.xml` is in the repo, but `zpm load` into the SCO Community
 Edition image currently fails inside IPM itself (ERROR #5770 on module
 import, reproduced in CI), so we do not claim it until a registry
-install is proven; Second Article (1), Complete the Survey (1),
-Online Demo (2) — Developer Cloud access requested from the Open
+install is proven; Second Article (1), Online Demo (2) — Developer Cloud access requested from the Open
 Exchange team.
 
 ## Contest context
