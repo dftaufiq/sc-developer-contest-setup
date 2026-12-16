@@ -179,7 +179,8 @@ Browser ──► Web Gateway :52773 ──► /crunchco  (%CSP.REST, CrunchCo.R
 |---|---|---|
 | Embedded Python | 3 | All business logic in `crunchco/iris/crunchco.py`, executed inside IRIS via `[Language = python]` methods in `crunchco/iris/CrunchCo/REST.cls`; live `/crunchco/fefo/summary` returns 63.46% expiry risk from `SC_Data.*` |
 | Docker Container Usage | 2 | Root `docker-compose.yml` (SCO CE + Web Gateway) + `./crunchco/install.sh` one-command launch; clean-checkout install proven in GitHub Actions (`.github/workflows/packaging.yml`) |
-**Claimed total: 5 points.**
+| Find a Bug in Supply Chain Orchestrator | 3 | Two reproducible Data API bugs reported: [latitude/longitude and lineNumber are string-typed, numeric JSON rejected with 400 #9406](https://github.com/intersystems-community/sco-bug-reports/issues/81) and [foreign-key enforcement is inconsistent, 500 #5829 vs dangling references accepted](https://github.com/intersystems-community/sco-bug-reports/issues/82) |
+**Claimed total: 8 points.**
 
 Planned before the deadline, not yet claimed: IPM Package Deployment (2)
 — `module.xml` is in the repo, but `zpm load` into the SCO Community
