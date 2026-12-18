@@ -1,0 +1,33 @@
+name: cloud-image
+# Prove the Developer Cloud path: root Dockerfile builds a self-contained
+# SCO image (dataset + wiring at build time) and the single container
+# serves the dashboard on IRIS's built-in web server, no Web Gateway.
+on:
+  workflow_dispatch:
+jobs:
+  build-and-serve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build self-contained image
+        run: docker build -t crunchco-cloud .
+      - name: Run single container
+        run: docker run -d --name crunchco-cloud -p 52773:52773 -p 1972:1972 crunchco-cloud
+      - name: Dashboard + endpoints answer without login
+        run: |
+          set -e
+          for i in $(seq 1 40); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 http://localhost:52773/crunchco/health || echo 000)
+            echo "health probe $i -> HTTP $code"
+            [ "$code" = "200" ] && break
+            sleep 10
+          done
+          curl -sf http://localhost:52773/crunchco/health | head -c 300; echo
+          curl -sf http://localhost:52773/crunchco/fefo/summary | grep -o '63.46' | head -1
+          curl -sf http://localhost:52773/crunchco/kpi/suppliers | grep -o '59.6' | head -1
+          curl -sf http://localhost:52773/crunchco/ | grep -oi 'crunchco' | head -1
+          echo "CLOUD IMAGE OK"
+      - name: Container logs on failure
+        if: failure()
+        run: docker logs crunchco-cloud --tail=200 || true
