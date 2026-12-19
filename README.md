@@ -184,15 +184,15 @@ Browser ──► Web Gateway :52773 ──► /crunchco  (%CSP.REST, CrunchCo.R
 | First Article on Developer Community | 2 | [CrunchCo Supply Chain Tools: FEFO, Supplier KPIs and Humidity Alerts on InterSystems Supply Chain Orchestrator](https://community.intersystems.com/post/crunchco-supply-chain-tools-fefo-supplier-kpis-and-humidity-alerts-intersystems-supply-chain) (published, on moderation) |
 | Second Article on Developer Community | 1 | [One Python Module, Three Runtimes: Testing Embedded Python Logic Outside IRIS](https://community.intersystems.com/post/one-python-module-three-runtimes-testing-embedded-python-logic-outside-iris) (published 16 Dec 2026) |
 | Complete the Survey | 1 | Contest survey submitted via the official Microsoft Forms link on 16 Dec 2026, with the registered Open Exchange email and project link included |
+| Online Demo | 2 | [Live demo on InterSystems Developer Cloud](https://crunchco-supply-chain.developer.iris-cloud.app/crunchco/) — public, no login; dashboard, `/crunchco/health`, FEFO summary (63.46% expiry risk) and supplier KPI (59.6% worst on-time) verified live on 19 Dec 2026 |
 
-**Claimed total: 15 points.**
+**Claimed total: 17 points.**
 
 Planned before the deadline, not yet claimed: IPM Package Deployment (2)
 — `module.xml` is in the repo, but `zpm load` into the SCO Community
 Edition image currently fails inside IPM itself (ERROR #5770 on module
 import, reproduced in CI), so we do not claim it until a registry
-install is proven; Online Demo (2) — Developer Cloud access requested from the Open
-Exchange team.
+install is proven.
 
 ## Contest context
 Built for the InterSystems Programming Contest: Holiday Rush Supply
